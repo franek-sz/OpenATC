@@ -1,0 +1,24 @@
+{
+  "OpenAtc": {
+    // "Live" connects to MSFS 2024. "Mock" simulates a parked aircraft for testing without the sim.
+    "Mode": "Live",
+
+    // Must match the MCP URL in prompts/opencode.jsonc.
+    "Url": "http://127.0.0.1:5210",
+
+    // Leave empty to use the installed MSFS SDK. Otherwise the full path of a 64-bit SimConnect.dll.
+    "SimConnectDllPath": "",
+
+    // Your SimBrief username, so ATC can load your latest flight plan. You can also tell ATC in the chat.
+    "SimBriefUsername": "",
+
+    // If you miss a handoff, the old controller reminds you once after this many seconds. 0 turns it off.
+    "MissedHandoffReminderSeconds": 120,
+
+    // How far off the dialed frequency may be and still count as tuned.
+    "FrequencyToleranceKhz": 5,
+
+    // Phraseology until ATC knows the airport: "ICAO", "ICAO_CA" or "FAA".
+    "DefaultRegion": "ICAO"
+  }
+}

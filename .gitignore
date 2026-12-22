@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+TestResults/
+
+# Local settings; copy from config/openatc.example.json
+config/openatc.json

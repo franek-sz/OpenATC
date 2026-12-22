@@ -1,0 +1,112 @@
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace OpenATC.Server.Services;
+
+public sealed class SimBriefClient(HttpClient http)
+{
+    public async Task<(FlightPlan? Plan, string? Error)> FetchAsync(string username, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await http.GetAsync(
+                $"https://www.simbrief.com/api/xml.fetcher.php?username={Uri.EscapeDataString(username)}&json=1", cancellationToken);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            var status = json.RootElement.TryGetProperty("fetch", out var fetch) && fetch.TryGetProperty("status", out var s) ? s.ToString() : "";
+            if (status.StartsWith("Error", StringComparison.OrdinalIgnoreCase)) return (null, $"SimBrief: {status}");
+            return FlightPlan.FromSimBrief(json.RootElement) is { } plan ? (plan, null) : (null, "SimBrief returned no usable flight plan.");
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            return (null, $"SimBrief could not be reached: {e.Message}");
+        }
+    }
+}
+
+public sealed record Metar(string Raw, double? QnhHpa);
+
+public sealed class WeatherClient(HttpClient http, TimeProvider time)
+{
+    private static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(5);
+    private readonly Dictionary<string, (DateTimeOffset At, Metar Metar)> _cache = [];
+
+    public async Task<Metar?> GetMetarAsync(string icao, CancellationToken cancellationToken)
+    {
+        lock (_cache)
+            if (_cache.TryGetValue(icao, out var hit) && time.GetUtcNow() - hit.At < CacheFor) return hit.Metar;
+        try
+        {
+            var text = await http.GetStringAsync($"https://aviationweather.gov/api/data/metar?ids={Uri.EscapeDataString(icao)}&format=json", cancellationToken);
+            if (Parse(text) is not { } metar) return null;
+            lock (_cache) _cache[icao] = (time.GetUtcNow(), metar);
+            return metar;
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    public static Metar? Parse(string text)
+    {
+        // An airport without a station gives an empty body rather than an empty list.
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        using var json = JsonDocument.Parse(text);
+        if (json.RootElement.ValueKind != JsonValueKind.Array || json.RootElement.GetArrayLength() == 0) return null;
+        var report = json.RootElement[0];
+        if (!report.TryGetProperty("rawOb", out var raw) || raw.GetString() is not { } rawText) return null;
+        return new(rawText, report.TryGetProperty("altim", out var q) && q.ValueKind == JsonValueKind.Number ? q.GetDouble() : null);
+    }
+}
+
+/// <summary>Puts ATC-initiated events into the pilot's chat, where the model turns them into a radio call.</summary>
+public sealed class OpenCodeClient(HttpClient http, OpenAtcOptions options, ILogger<OpenCodeClient> logger)
+{
+    public bool Enabled => !string.IsNullOrWhiteSpace(options.OpenCodeUrl) && !string.IsNullOrWhiteSpace(options.OpenCodeDirectory);
+
+    public async Task<bool> SendEventAsync(string text, string label, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (await FindSessionAsync(cancellationToken) is not { } session)
+            {
+                logger.LogWarning("No ATC chat session is open in {Directory}", options.OpenCodeDirectory);
+                return false;
+            }
+            using var request = Request(HttpMethod.Post, $"/api/session/{session}/synthetic");
+            request.Content = JsonContent.Create(new { text, description = label });
+            using var response = await http.SendAsync(request, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            return true;
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Could not reach OpenCode: {Message}", e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>The chat the pilot used last, so starting a new one in OpenCode just works.</summary>
+    private async Task<string?> FindSessionAsync(CancellationToken cancellationToken)
+    {
+        using var request = Request(HttpMethod.Get, $"/api/session?limit=20&order=desc&directory={Uri.EscapeDataString(options.OpenCodeDirectory!)}");
+        using var response = await http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        return json.RootElement.GetProperty("data").EnumerateArray()
+            .Where(s => s.TryGetProperty("agent", out var agent) && agent.GetString() == "atc")
+            .OrderByDescending(s => s.GetProperty("time").GetProperty("updated").GetDouble())
+            .Select(s => s.GetProperty("id").GetString())
+            .FirstOrDefault();
+    }
+
+    private HttpRequestMessage Request(HttpMethod method, string path)
+    {
+        var request = new HttpRequestMessage(method, options.OpenCodeUrl!.TrimEnd('/') + path);
+        if (Environment.GetEnvironmentVariable("OPENCODE_PASSWORD") is { Length: > 0 } password)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+                Convert.ToBase64String(Encoding.UTF8.GetBytes($"opencode:{password}")));
+        return request;
+    }
+}
