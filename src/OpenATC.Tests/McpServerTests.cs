@@ -1,8 +1,12 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using OpenATC.Server.Voice;
 
 namespace OpenATC.Tests;
 
@@ -10,7 +14,11 @@ namespace OpenATC.Tests;
 public sealed class McpServerTests : IAsyncLifetime
 {
     private readonly WebApplicationFactory<Program> _server =
-        new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("OpenAtc:Mode", "Mock"));
+        new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
+            .UseSetting("OpenAtc:Mode", "Mock")
+            .ConfigureTestServices(s => s.RemoveAll<ITtsProvider>().AddSingleton<ITtsProvider>(Tts).AddSingleton<IAudioOutput>(Audio)));
+    private static readonly FakeTts Tts = new();
+    private static readonly FakeAudio Audio = new();
     private HttpClient _http = null!;
     private McpClient _mcp = null!;
 
@@ -43,7 +51,7 @@ public sealed class McpServerTests : IAsyncLifetime
     public async Task HandoffIsGatedByTheCockpitRadio()
     {
         Assert.Equal(["check_runway_clear", "find_available_gates", "get_airport_info", "get_atc_context", "get_nearby_traffic", "get_taxi_route",
-            "get_weather", "load_simbrief_plan", "start_new_flight", "update_atc_state"],
+            "get_weather", "load_simbrief_plan", "speak_transmission", "start_new_flight", "update_atc_state"],
             (await _mcp.ListToolsAsync()).Select(t => t.Name).Order());
 
         var first = await Call("get_atc_context");
@@ -92,6 +100,28 @@ public sealed class McpServerTests : IAsyncLifetime
         foreach (var (tool, args) in new (string, Dictionary<string, object?>)[]
             { ("get_airport_info", []), ("get_nearby_traffic", []), ("find_available_gates", []), ("get_weather", []), ("check_runway_clear", new() { ["runway"] = "11" }) })
             Assert.DoesNotContain("121.9", (await Call(tool, args)).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task OtherChatClientsHandTheirRepliesOver()
+    {
+        Assert.Contains("speak_transmission", _mcp.ServerInstructions);
+        Assert.True((await Call("speak_transmission", new() { ["text"] = "LOT 123, taxi via A1" })).GetProperty("played").GetBoolean());
+        Assert.True(Tts.Spoken.TryTake(out var spoken, TimeSpan.FromSeconds(10)));
+        Assert.Equal("Lot one two three, taxi via Alpha one", spoken.Text);
+        Assert.Contains("pl_PL", spoken.Voice.Model);
+
+        var sample = await _http.PostAsJsonAsync("/voice/render", new { text = "runway 9", role = "Tower", airport = "KJFK" });
+        Assert.Equal("RIFF"u8.ToArray(), (await sample.Content.ReadAsByteArrayAsync())[..4]);
+        Assert.Contains("en_US", Tts.Spoken.Take().Voice.Model);
+
+        // OpenCode is listened to, so it is not offered the tool and pays nothing for it.
+        await using var listening = _server.WithWebHostBuilder(b => b.UseSetting("OpenAtc:OpenCodeUrl", "http://127.0.0.1:9"));
+        var http = listening.CreateClient();
+        await using var mcp = await McpClient.CreateAsync(new HttpClientTransport(
+            new HttpClientTransportOptions { Endpoint = new Uri(http.BaseAddress!, "/mcp") }, http));
+        Assert.DoesNotContain("speak_transmission", (await mcp.ListToolsAsync()).Select(t => t.Name));
+        Assert.Null(mcp.ServerInstructions);
     }
 
     [Fact]

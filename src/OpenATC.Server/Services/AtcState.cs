@@ -28,6 +28,7 @@ public sealed record ControllerStation(string Name, int Khz)
     }
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<ControllerRole>))]
 public enum ControllerRole { Unknown, Delivery, Ground, Tower, Departure, Approach, Center }
 
 /// <summary>What ATC has told this flight so far.</summary>

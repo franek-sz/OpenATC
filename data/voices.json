@@ -1,0 +1,63 @@
+{
+  // Who speaks where. The first matching ICAO prefix wins; anywhere else gets the "GB" cast.
+  "regions": [
+    { "prefixes": ["K", "C", "PA", "PH", "PG", "TJ", "TI"], "cast": "US" },
+    { "prefixes": ["EP"], "cast": "PL" },
+    { "prefixes": ["ED", "ET", "LO", "LS"], "cast": "DE" }
+  ],
+
+  // One voice per position, so each handoff is a different person. "pitch" makes two people out of one voice.
+  "casts": {
+    "GB": {
+      "Delivery":  { "model": "vits-piper-en_GB-vctk-medium", "speaker": 40 },
+      "Ground":    { "model": "vits-piper-en_GB-vctk-medium", "speaker": 60 },
+      "Tower":     { "model": "vits-piper-en_GB-vctk-medium", "speaker": 12 },
+      "Departure": { "model": "vits-piper-en_GB-vctk-medium", "speaker": 68 },
+      "Center":    { "model": "vits-piper-en_GB-vctk-medium", "speaker": 9 },
+      "Approach":  { "model": "vits-piper-en_GB-vctk-medium", "speaker": 59 }
+    },
+    "US": {
+      "Delivery":  { "model": "vits-piper-en_US-libritts_r-medium", "speaker": 99 },
+      "Ground":    { "model": "vits-piper-en_US-libritts_r-medium", "speaker": 243 },
+      "Tower":     { "model": "vits-piper-en_US-libritts_r-medium", "speaker": 522 },
+      "Departure": { "model": "vits-piper-en_US-libritts_r-medium", "speaker": 162 },
+      "Center":    { "model": "vits-piper-en_US-libritts_r-medium", "speaker": 72 },
+      "Approach":  { "model": "vits-piper-en_US-libritts_r-medium", "speaker": 270 }
+    },
+    "PL": {
+      "Delivery":  { "model": "vits-piper-pl_PL-gosia-medium" },
+      "Ground":    { "model": "vits-piper-pl_PL-darkman-medium" },
+      "Tower":     { "model": "vits-piper-pl_PL-darkman-medium", "pitch": 0.92 },
+      "Departure": { "model": "vits-piper-pl_PL-gosia-medium", "pitch": 0.94 },
+      "Center":    { "model": "vits-piper-pl_PL-gosia-medium", "pitch": 1.06 },
+      "Approach":  { "model": "vits-piper-pl_PL-darkman-medium", "pitch": 1.08 }
+    },
+    "DE": {
+      "Delivery":  { "model": "vits-piper-en_GB-vctk-medium", "speaker": 2 },
+      "Ground":    { "model": "vits-piper-de_DE-thorsten-medium" },
+      "Tower":     { "model": "vits-piper-de_DE-thorsten-medium", "pitch": 0.92 },
+      "Departure": { "model": "vits-piper-en_GB-vctk-medium", "speaker": 15 },
+      "Center":    { "model": "vits-piper-de_DE-thorsten-medium", "pitch": 1.09 },
+      "Approach":  { "model": "vits-piper-en_GB-vctk-medium", "speaker": 29 }
+    }
+  },
+
+  // A Polish or German voice cannot read English by itself. These say which of its own sounds to use for each
+  // English one, which is what an accent is. "" leaves the sound out.
+  "accents": {
+    "vits-piper-pl_PL-": {
+      "language": "pl",
+      "sounds": {
+        "ɹ": "r", "θ": "t", "ð": "d", "ŋ": "n", "ʌ": "a", "ɐ": "a", "ɑ": "a", "ɒ": "ɔ", "ɜ": "ɛ", "ɚ": "ɛ", "ɾ": "t",
+        "ᵻ": "i", "æ": "a", "ə": "ɛ", "ɪ": "ɨ", "ʊ": "u", "h": "x", "ː": "", "e": "ɛ", "o": "ɔ"
+      }
+    },
+    "vits-piper-de_DE-": {
+      "language": "de",
+      "sounds": {
+        "ɹ": "ɾ", "θ": "t", "ð": "d", "ʌ": "a", "ɐ": "a", "ɑ": "a", "ɒ": "ɔ", "ɜ": "œ", "ɚ": "ɛ", "ᵻ": "i", "æ": "ɛ",
+        "w": "v", "ʒ": "ʃ"
+      }
+    }
+  }
+}

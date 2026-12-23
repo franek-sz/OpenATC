@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -60,7 +61,7 @@ public sealed class WeatherClient(HttpClient http, TimeProvider time)
     }
 }
 
-/// <summary>Puts ATC-initiated events into the pilot's chat, where the model turns them into a radio call.</summary>
+/// <summary>The pilot's chat: receives ATC-initiated events for the model to turn into radio calls, and reports its replies.</summary>
 public sealed class OpenCodeClient(HttpClient http, OpenAtcOptions options, ILogger<OpenCodeClient> logger)
 {
     public bool Enabled => !string.IsNullOrWhiteSpace(options.OpenCodeUrl) && !string.IsNullOrWhiteSpace(options.OpenCodeDirectory);
@@ -85,6 +86,18 @@ public sealed class OpenCodeClient(HttpClient http, OpenAtcOptions options, ILog
             logger.LogWarning("Could not reach OpenCode: {Message}", e.Message);
             return false;
         }
+    }
+
+    /// <summary>Everything that happens in OpenCode, as JSON, until the connection ends.</summary>
+    public async IAsyncEnumerable<string> EventsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        using var request = Request(HttpMethod.Get, "/api/event");
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cancellationToken));
+        // OpenCode sends a heartbeat, so a long silence means the connection is dead.
+        while (await reader.ReadLineAsync(cancellationToken).AsTask().WaitAsync(TimeSpan.FromMinutes(1), cancellationToken) is { } line)
+            if (line.StartsWith("data:", StringComparison.Ordinal)) yield return line[5..];
     }
 
     /// <summary>The chat the pilot used last, so starting a new one in OpenCode just works.</summary>

@@ -8,10 +8,18 @@
 
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <!-- 2.x no longer turns text into phonemes by itself, which Piper voices need. -->
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.13.8" />
+    <PackageReference Include="System.Speech" Version="9.0.8" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\..\data\enroute-centers.json" Link="data\enroute-centers.json" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="OpenATC.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\data\*.json" LinkBase="data" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

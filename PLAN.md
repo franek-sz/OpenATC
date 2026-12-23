@@ -5,7 +5,7 @@
 **OpenATC** is a text-based, AI-powered Air Traffic Control system for **Microsoft Flight Simulator 2024**, powered by **OpenCode** (using **OpenCode Go** tokens and **DeepSeek Flash v4.1 1214**) connected to a custom **C# (.NET 9) MCP Server & Proactive Event Service**.
 
 ### Core Design Principles
-- **Text-only ATC (No TTS/STT):** OpenCode's TUI acts as the radio/comm terminal.
+- **Text-first ATC with Optional Local VHF Voice (TTS):** OpenCode's TUI (or any MCP harness) acts as the radio/comm terminal, with optional $0-cost local TTS + VHF radio audio filtering so ATC speaks into your headset without extra paid voice APIs.
 - **Obedient by Default, Safety-Aware:** Pilot preferences are honored whenever safe (e.g., requesting RWY `05L` for a scenic departure or requesting a specific gate), unless live **FSLTL** traffic creates an actual conflict or a gate is too small/occupied.
 - **Cockpit Frequency Gating:** ATC tracks the active controller frequency and checks the jet's live SimConnect COM radio (`COM ACTIVE FREQUENCY:1/2`). You must dial the assigned frequency in the cockpit to talk to the next controller.
 - **Proactive Controller Callouts:** ATC initiates handoffs, step-climbs, Top of Descent (TOD) clearances, approach vectors/clearances, and traffic advisories automatically via OpenCode's server API when real flight milestones occur—without burning tokens on constant polling.
@@ -201,52 +201,80 @@ OpenATC/
 
 ## 7. Phased Implementation Roadmap
 
-### Phase 0 — Scaffold & Tooling
+### Phase 0 — Scaffold & Tooling *(Done)*
 - Create `.gitignore`, `.NET 9` solution (`OpenATC.Server` + `OpenATC.Tests`), `config/openatc.example.json`, and `prompts/` skeleton.
 - Wire up `ModelContextProtocol` stdio/HTTP server + `ISimConnectClient` abstraction (with Mock mode for offline dev).
 - Verify MSFS 2024 `SimConnect.dll` reference path on this machine.
 - **Done when:** `dotnet build` and `dotnet test` pass, and OpenCode connects to the MCP server and lists tools.
 
-### Phase 1 — Live Telemetry, Frequency Gating & Basic ATC (First Flightable MVP)
+### Phase 1 — Live Telemetry, Frequency Gating & Basic ATC (First Flightable MVP) *(Done & Live-Verified)*
 - Implement live SimConnect connection & telemetry polling (aircraft position, altitude, heading, speeds, COM1/COM2, squawk).
 - Implement `get_atc_context` and `update_atc_state` with strict COM frequency gating.
 - Write initial `prompts/AGENTS.md`, `atc-core.md`, `phraseology-icao.md`, and `phraseology-faa.md`.
 - **Done when:** You can sit at a gate in the FBW A32NX/A380X in MSFS 2024, talk to OpenATC in OpenCode, get handed off to a new frequency, get silence when on the wrong frequency, and hear the new controller as soon as you swap COM1 in the cockpit.
 
-### Phase 2 — SimBrief OFP, Live Weather & Auto ICAO/FAA Switching
+### Phase 2 — SimBrief OFP, Live Weather & Auto ICAO/FAA Switching *(Done & Live-Verified)*
 - Implement `load_simbrief_plan` (callsign, route, SID/STAR, cruise FL, navlog, TOD, wake category `SUPER`/`HEAVY`/`MEDIUM`).
 - Implement `get_weather` (`aviationweather.gov` METAR + live SimConnect ambient wind/QNH).
 - Implement automatic ICAO vs. FAA region detection and test both a European airport (e.g., `EPWA` / `EDDF`) and a US airport (e.g., `KJFK` / `KLAX`).
 - **Done when:** ATC automatically knows your filed SimBrief flight, uses `Super` in the A380, gives accurate weather, and auto-switches ICAO/FAA phraseology.
 
-### Phase 3 — FSLTL Traffic Radar & Obedient Runway Conflict Checking
+### Phase 3 — FSLTL Traffic Radar & Obedient Runway Conflict Checking *(Done & Live-Verified)*
 - Implement SimConnect AI aircraft scanning (`get_nearby_traffic`).
 - Implement runway corridor & short-final conflict checker (`check_runway_clear`).
 - Tune `atc-core.md` obedience rules so pilot runway requests (e.g., RWY `05L`) are granted immediately when clear and held/sequenced realistically when FSLTL traffic is on final or occupying the runway.
 - **Done when:** Requesting a non-standard runway succeeds when empty and accurately warns/holds short when an FSLTL jet is on approach.
 
-### Phase 4 — MSFS 2024 Facility API, Taxiway Router & Size-Aware Gate Allocator
+### Phase 4 — MSFS 2024 Facility API, Taxiway Router & Size-Aware Gate Allocator *(Done & Live-Verified)*
 - Implement MSFS 2024 Facility Data parser (`RUNWAY`, `FREQUENCY`, `TAXI_POINT`, `TAXI_PARKING`, `TAXI_PATH`, `TAXI_NAME`).
 - Build A* taxiway router (`get_taxi_route`) with clean segment collapsing and `FALLBACK_PREFERRED_ROUTE` handling.
 - Build size-aware empty gate allocator (`find_available_gates`) checking `TAXI_PARKING.RADIUS` against aircraft profiles + FSLTL ground occupancy.
 - Unit-test graph pathfinding, fallback detection, and A380/A350/A320 gate filtering in `OpenATC.Tests`.
 - **Done when:** Ground issues real in-sim taxiway clearances (falling back gracefully on broken scenery) and assigns only empty gates large enough for the A380/A350/A320.
 
-### Phase 5 — Proactive Event Watcher & Full-Flight Handoffs
-- Implement background **Proactive Event Watcher** connected to `opencode serve` HTTP API (`POST /session/{id}/message`).
+### Phase 5 — Proactive Event Watcher & Full-Flight Handoffs *(Done — Ready for Live OpenCode Flight Test)*
+- Implement background **Proactive Event Watcher** connected to `opencode serve` HTTP API (`POST /api/session/{id}/synthetic`).
 - Add bundled `data/enroute-centers.json` for realistic cruise Center callsigns/frequencies.
-- Implement debounced triggers for hold-short, airborne Departure handoff, step-climb, TOD descent, Approach/Tower handoffs, runway vacate, and FSLTL traffic alerts.
+- Implement debounced triggers for hold-short, airborne Departure handoff, step-climb, TOD descent, Approach/Tower handoffs, runway vacate, missed-handoff reminder, and FSLTL traffic alerts.
 - **Done when:** A full gate-to-gate IFR flight runs with ATC proactively handing you off, stepping you up, clearing TOD descent, and assigning a taxi-in route after landing.
 
-### Phase 6 — Polish & Launcher UX
-- Create `scripts/start-openatc.ps1` to launch `opencode serve`, OpenATC, and attach the OpenCode TUI in one command.
-- Tune phraseology conciseness and DeepSeek Flash v4.1 1214 tool-calling reliability across FBW A32NX, FBW A380X, iniBuilds A350, and PMDG.
-- Document setup and customization of `.md` rules in `README.md`.
+### Phase 6 — Polish, Departure Frequency UX & Launcher *(In Progress)*
+- Create `scripts/start-openatc.ps1` to launch `opencode serve`, OpenATC, and attach the OpenCode TUI in one command *(Done)*.
+- Document setup and customization of `.md` rules in `README.md` *(Done)*.
+- Clean up FSLTL traffic labels (`$$:` prefix, duplicate flight numbers), add `current_stand` to `get_atc_context`, and deduplicate airport frequencies *(Done)*.
+- Update `prompts/` so IFR clearances always include departure frequency, and Tower takeoff clearances include *"after departure, expect `<Departure>` `<freq>`"* when no departure frequency was issued yet (allowing the pilot to pre-load COM1 Standby).
+- *(Optional)* Add a lightweight built-in OpenATC Radio Web UI (`http://127.0.0.1:5210/`) if 100% invisible proactive triggers and harness-independent operation are desired.
+
+### Phase 7 — Local Text-to-Speech (TTS) & VHF Aviation Radio Overlay ($0 Extra Cost)
+Add realistic ATC voice output with a VHF radio filter while keeping existing ~$20 AI subscriptions (zero paid TTS APIs, 0 MB GPU VRAM impact on MSFS 2024).
+
+- **Local Neural TTS Engine (`ITtsProvider`):**
+  - Support **Piper TTS** (local ONNX, ~80 ms CPU latency, regional accents for US, UK, Polish, German, French, Spanish, etc.) and/or **Kokoro-82M ONNX** (ultra-natural US/UK voices, ~200 ms CPU latency).
+  - Fallback to Windows built-in SAPI if no local voice model is installed.
+- **Aviation Speech Normalizer (`RadioSpeechNormalizer`):**
+  - Normalizes raw ATC text before synthesis so numbers and codes sound authentic:
+    - Frequencies: `118.305` → *"one one eight decimal three zero five"* (ICAO) / *"one one eight point three zero five"* (FAA).
+    - Runways: `05L` → *"zero five left"*, `29` → *"two niner"*.
+    - Levels, pressure & squawk: `FL360` → *"flight level three six zero"*, `QNH 1011` → *"Q N H one zero one one"*, `29.92` → *"two niner niner two"*, squawk `2341` → *"two three four one"*.
+    - Taxiways & letters: `A1`, `C1`, `B3` → *"Alpha one"*, *"Charlie one"*, *"Bravo three"*; `9` → *"niner"*.
+- **VHF AM Radio DSP Filter (`VhfRadioFilter` via `NAudio`):**
+  - 300 Hz–3,000 Hz narrowband bandpass filter.
+  - Dynamic range compression + light soft-clipping for authentic AM aviation headset grit.
+  - Subtle VHF static floor mixed under speech (plus a short static burst sound when `radio_status == NO_RESPONSE`).
+  - Crisp PTT key-up click at start and ~40 ms squelch tail (`kssht`) at end of every transmission.
+  - Configurable output audio device (e.g., route ATC to headset while MSFS stays on speakers), volume, and enable/disable toggle in `config/openatc.json`.
+- **Per-Position & Regional Voice Assignment:**
+  - Distinct voice/pitch per controller position (`Delivery`, `Ground`, `Tower`, `Departure`, `Center`, `Approach`) so every handoff sounds like a different controller.
+  - Regional accent selection by airport ICAO prefix (`K*` → US, `EG*` → UK, `EP*`/`ED*`/`LF*` → regional European voices when installed, with clean fallback).
+- **Subscription-Friendly Harness Integration (Zero Extra Token Cost):**
+  - **OpenCode SSE listener (primary):** Subscribes to finished assistant replies from `opencode serve` and plays them automatically—zero extra tool calls, zero extra tokens, works seamlessly for both pilot-initiated and proactive `[ATC_EVENT]` transmissions.
+  - **Universal MCP hook (fallback for OpenBot / Claude Code / Codex / Gemini):** Optional `speak_transmission` tool or `spoken_text` parameter so any MCP client can trigger local VHF playback.
+- **Done when:** Every ATC transmission plays automatically in your headset with proper aviation number pronunciation, distinct controller voices per handoff, and a realistic VHF bandpass + PTT click/squelch effect at $0 extra monthly cost.
 
 ---
 
-## 8. Open Questions to Confirm Before Phase 0
+## 8. Resolved Decisions (Reference)
 
-1. **MSFS 2024 SDK:** Do you already have the MSFS 2024 SDK installed (and if so, where is `SimConnect.dll` located), or should Phase 0 include quick instructions to grab it from MSFS Developer Mode?
-2. **Proactive Handoff Missed-Frequency Mode:** If a controller tells you to switch frequencies and you forget for a bit, should the next proactive callout still notify you (e.g., previous controller reminding you on the old frequency), or strict silence until you tune over?
-3. **OpenCode Config:** Do you already have OpenCode configured with **OpenCode Go** + **DeepSeek Flash v4.1 1214** working in your terminal?
+1. **MSFS 2024 SDK:** Installed at `C:\MSFS 2024 SDK\`; `OpenATC.Server` loads `SimConnect.dll` dynamically at runtime (no compile-time SDK dependency).
+2. **Missed Frequency Switch:** Configurable via `MissedHandoffReminderSeconds` (default `120` s — old controller reminds once; `0` disables for strict silence).
+3. **Proactive & Harness Flexibility:** `opencode serve` powers proactive `[ATC_EVENT]` calls in OpenCode; standalone `OpenATC.Server.exe` works with any Streamable HTTP MCP harness (e.g., OpenBot / Gemini Helium, Claude Code, Codex) at `http://127.0.0.1:5210/mcp`.

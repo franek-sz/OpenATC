@@ -19,6 +19,24 @@
     "FrequencyToleranceKhz": 5,
 
     // Phraseology until ATC knows the airport: "ICAO", "ICAO_CA" or "FAA".
-    "DefaultRegion": "ICAO"
+    "DefaultRegion": "ICAO",
+
+    // ATC speaks its replies with a radio effect. Get the voices with scripts/install-voices.ps1.
+    "Voice": {
+      "Enabled": true,
+
+      // Part of the sound device's name, e.g. "Headset". Empty plays on the Windows default communication device.
+      // To see the names: .\scripts\start-openatc.ps1 -TestVoice
+      "OutputDevice": "",
+
+      // 0 to 1.
+      "Volume": 0.8,
+
+      // How fast controllers talk. 1 is normal, 1.2 is a busy frequency.
+      "SpeechRate": 1.0,
+
+      // Polish and German accents over Poland, Germany, Austria and Switzerland. Off means British voices there.
+      "RegionalAccents": true
+    }
   }
 }

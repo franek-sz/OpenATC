@@ -1,7 +1,9 @@
+using ModelContextProtocol.Server;
 using OpenATC.Server;
 using OpenATC.Server.Services;
 using OpenATC.Server.SimConnect;
 using OpenATC.Server.Tools;
+using OpenATC.Server.Voice;
 
 // appsettings.json sits next to the executable, whatever folder the service is started from.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -32,7 +34,27 @@ builder.Services.AddHttpClient(nameof(OpenATC), http =>
 });
 builder.Services.AddSingleton(s => new SimBriefClient(s.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OpenATC))));
 builder.Services.AddSingleton(s => new WeatherClient(s.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OpenATC)), TimeProvider.System));
-builder.Services.AddMcpServer().WithHttpTransport().WithTools<AtcTools>().WithTools<LookupTools>();
+var mcp = builder.Services.AddMcpServer().WithHttpTransport().WithTools<AtcTools>().WithTools<LookupTools>();
+
+if (options.Voice.Enabled)
+{
+    builder.Services.AddSingleton(VoiceCatalog.Load());
+    builder.Services.AddSingleton<ITtsProvider, PiperTts>();
+    if (OperatingSystem.IsWindows()) builder.Services.AddSingleton<ITtsProvider, WindowsTts>();
+    builder.Services.AddSingleton<IAudioOutput, WindowsAudioOutput>();
+    builder.Services.AddSingleton<RadioVoice>();
+    builder.Services.AddHostedService(s => s.GetRequiredService<RadioVoice>());
+    if (!string.IsNullOrWhiteSpace(options.OpenCodeUrl))
+    {
+        builder.Services.AddHostedService<OpenCodeListener>();
+    }
+    else
+    {
+        // Another chat client has to hand its replies over itself.
+        mcp.WithTools<VoiceTools>();
+        builder.Services.Configure<McpServerOptions>(o => o.ServerInstructions = VoiceTools.Instructions);
+    }
+}
 
 if (options.Mode == SimMode.Mock)
 {
@@ -50,6 +72,7 @@ var app = builder.Build();
 
 app.MapMcp("/mcp");
 app.MapGet("/status", (ISimConnectClient sim) => sim.Status);
+if (options.Voice.Enabled) app.MapVoice();
 if (options.Mode == SimMode.Mock)
 {
     app.MapPost("/mock/aircraft", (MockPatch patch, MockSimConnectClient mock) => mock.Patch(patch));

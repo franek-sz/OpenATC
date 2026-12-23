@@ -1,4 +1,5 @@
 using OpenATC.Server.Services;
+using OpenATC.Server.Voice;
 
 namespace OpenATC.Server;
 
@@ -33,4 +34,6 @@ public sealed class OpenAtcOptions
 
     /// <summary>Phraseology used until ATC knows which airport the flight is at.</summary>
     public PhraseologyStyle DefaultRegion { get; set; } = PhraseologyStyle.ICAO;
+
+    public VoiceOptions Voice { get; set; } = new();
 }

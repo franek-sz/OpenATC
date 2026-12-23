@@ -1,0 +1,91 @@
+using System.Threading.Channels;
+using OpenATC.Server.Services;
+
+namespace OpenATC.Server.Voice;
+
+/// <summary>Who is transmitting, if anybody, as the pilot's radio is tuned.</summary>
+public sealed record Speaker(RadioStatus Status, ControllerRole Role, string? Airport, PhraseologyStyle Style, string? Callsign);
+
+/// <summary>Turns what ATC writes into what the pilot hears, one transmission at a time.</summary>
+public sealed class RadioVoice(
+    AtcStateMachine atc, AirportDirectory airports, VoiceCatalog catalog, IEnumerable<ITtsProvider> engines,
+    IAudioOutput output, OpenAtcOptions options, ILogger<RadioVoice> logger) : BackgroundService
+{
+    private const int StaticSampleRate = 22050;
+
+    /// <summary>Calls that pile up behind this many are stale by the time they could be heard.</summary>
+    private readonly Channel<(string? Text, Speaker Speaker)> _queue =
+        Channel.CreateBounded<(string?, Speaker)>(new BoundedChannelOptions(6) { FullMode = BoundedChannelFullMode.DropOldest });
+
+    public Speaker CurrentSpeaker()
+    {
+        var (state, gate, telemetry, _) = atc.Snapshot();
+        // After a handoff the state already names the next controller, but the one still tuned is talking.
+        var station = gate.Status == RadioStatus.WRONG_PREVIOUS ? state.PreviousController : state.Controller;
+        var role = station?.Role ?? gate.Radio?.StationType.ToUpperInvariant() switch
+        {
+            "CLR" => ControllerRole.Delivery,
+            "GND" => ControllerRole.Ground,
+            "TWR" => ControllerRole.Tower,
+            "DEP" => ControllerRole.Departure,
+            "APPR" => ControllerRole.Approach,
+            _ => ControllerRole.Unknown,
+        };
+        var nearest = telemetry is null ? null : airports.Nearest(telemetry);
+        var relevant = Region.RelevantAirport(state, nearest);
+        // A center belongs to the country below, not to the airport the flight left.
+        return new(gate.Status, role, role == ControllerRole.Center ? nearest ?? relevant : relevant,
+            relevant is null ? options.DefaultRegion : Region.FromAirport(relevant), state.Callsign);
+    }
+
+    /// <summary>Queues a transmission and returns at once.</summary>
+    /// <returns>False when there is nothing to hear.</returns>
+    public bool Transmit(string text, Speaker speaker)
+    {
+        // Without a simulator the chat shows a plain notice, which is not a radio call.
+        if (string.IsNullOrWhiteSpace(text) || speaker.Status == RadioStatus.SIM_DISCONNECTED) return false;
+        var unanswered = speaker.Status == RadioStatus.NO_RESPONSE || text.TrimStart().StartsWith("[static", StringComparison.OrdinalIgnoreCase);
+        return _queue.Writer.TryWrite((unanswered ? null : text, speaker));
+    }
+
+    /// <param name="text">Null for the static of an unanswered call.</param>
+    public AudioClip? Render(string? text, Speaker speaker)
+    {
+        if (text is null) return VhfRadioFilter.Static(StaticSampleRate);
+        var spoken = RadioSpeechNormalizer.Normalize(text, speaker.Style, speaker.Callsign);
+        if (spoken.Length == 0) return null;
+        var voices = catalog.For(speaker.Role, speaker.Airport, options.Voice.RegionalAccents).ToList();
+        foreach (var engine in engines)
+            if (engine.Synthesize(spoken, voices) is { } voice) return VhfRadioFilter.Transmission(voice);
+        logger.LogWarning("No voice is installed, so ATC stays silent. Run scripts/install-voices.ps1");
+        return null;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Loading a voice takes a moment and the first call should not wait for it. Also keeps startup from blocking.
+        await Task.Yield();
+        Try(() => Render("Radio check", CurrentSpeaker()));
+
+        await foreach (var (text, speaker) in _queue.Reader.ReadAllAsync(stoppingToken))
+        {
+            if (Try(() => Render(text, speaker)) is not { } clip) continue;
+            logger.LogInformation("{Role} at {Airport} on the radio: {Text}", speaker.Role, speaker.Airport ?? "-", text ?? "static");
+            await output.PlayAsync(clip, stoppingToken);
+        }
+    }
+
+    /// <summary>A failing voice must not take the flight's text ATC down with it.</summary>
+    private AudioClip? Try(Func<AudioClip?> render)
+    {
+        try
+        {
+            return render();
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "ATC speech failed");
+            return null;
+        }
+    }
+}
