@@ -25,12 +25,12 @@
       "Approach":  { "model": "vits-piper-en_US-libritts_r-medium", "speaker": 270 }
     },
     "PL": {
-      "Delivery":  { "model": "vits-piper-pl_PL-gosia-medium" },
+      "Delivery":  { "model": "vits-piper-pl_PL-darkman-medium", "pitch": 1.04 },
       "Ground":    { "model": "vits-piper-pl_PL-darkman-medium" },
       "Tower":     { "model": "vits-piper-pl_PL-darkman-medium", "pitch": 0.92 },
-      "Departure": { "model": "vits-piper-pl_PL-gosia-medium", "pitch": 0.94 },
-      "Center":    { "model": "vits-piper-pl_PL-gosia-medium", "pitch": 1.06 },
-      "Approach":  { "model": "vits-piper-pl_PL-darkman-medium", "pitch": 1.08 }
+      "Departure": { "model": "vits-piper-en_GB-vctk-medium", "speaker": 24 },
+      "Center":    { "model": "vits-piper-en_GB-vctk-medium", "speaker": 46 },
+      "Approach":  { "model": "vits-piper-en_GB-vctk-medium", "speaker": 3 }
     },
     "DE": {
       "Delivery":  { "model": "vits-piper-en_GB-vctk-medium", "speaker": 2 },

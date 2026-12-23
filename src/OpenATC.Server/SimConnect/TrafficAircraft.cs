@@ -21,6 +21,8 @@ public sealed partial record TrafficAircraft
     public string Model { get; init; } = "";
     public string Title { get; init; } = "";
 
+    public bool IsMoving => !OnGround || GroundSpeedKt >= 1;
+
     /// <summary>What a controller would call it: a flight ID, else airline and type, else just the type.</summary>
     public string Label
     {

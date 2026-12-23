@@ -18,15 +18,13 @@ public static class VoiceEndpoints
             options.Voice.OutputDevice,
             output.Devices,
         });
-        app.MapPost("/voice/say", async (VoiceSample sample, RadioVoice voice, IAudioOutput output, CancellationToken cancellationToken) =>
-        {
-            if (voice.Render(sample.Text, For(sample, voice)) is not { } clip) return Results.Problem("No voice is installed.");
-            await output.PlayAsync(clip, cancellationToken);
-            return Results.Ok();
-        });
+        app.MapPost("/voice/say", async (VoiceSample sample, RadioVoice voice, CancellationToken cancellationToken) =>
+            await voice.SpeakAsync(sample.Text, For(sample, voice), cancellationToken) ? Results.Ok() : Results.Problem("No voice is installed."));
         app.MapPost("/voice/render", (VoiceSample sample, RadioVoice voice) =>
         {
-            if (voice.Render(sample.Text, For(sample, voice)) is not { } clip) return Results.Problem("No voice is installed.");
+            var parts = voice.Render(sample.Text, For(sample, voice)).ToList();
+            if (parts.Count == 0) return Results.Problem("No voice is installed.");
+            var clip = AudioClip.Join(parts);
             var file = new MemoryStream();
             WaveFileWriter.WriteWavFileToStream(file, new RawSourceWaveStream(new MemoryStream(WindowsAudioOutput.ToPcm(clip)), new WaveFormat(clip.SampleRate, 16, 1)));
             return Results.Bytes(file.ToArray(), "audio/wav");

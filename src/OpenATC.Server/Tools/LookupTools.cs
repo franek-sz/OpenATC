@@ -35,7 +35,7 @@ public sealed class LookupTools(
     }
 
     [McpServerTool(Name = "get_airport_info", ReadOnly = true)]
-    [Description("Runways, frequencies, elevation and transition altitude of an airport, read from the simulator.")]
+    [Description("Runways, frequencies, elevation and transition altitude of an airport, read from the simulator. get_atc_context already gives the frequencies and runways of the airport in use.")]
     public async Task<string> GetAirportInfo(
         [Description("ICAO code. Leave out for the airport in use.")] string? icao = null, CancellationToken cancellationToken = default)
     {
@@ -50,7 +50,7 @@ public sealed class LookupTools(
             Runways = airport.Runways.SelectMany(r => r.Ends).Select(e => new
             {
                 e.Name,
-                HeadingMagnetic = (int)Math.Round(Geo.Normalize(e.HeadingTrue - airport.MagneticVariationDeg)),
+                HeadingMagnetic = airport.HeadingMagnetic(e),
                 LengthM = (int)Math.Round(e.LengthM),
             }),
             Frequencies = airport.Frequencies.Select(f => $"{f.Type} {f.Name} {RadioFrequency.Format(f.Khz)}"),
@@ -80,7 +80,7 @@ public sealed class LookupTools(
     }
 
     [McpServerTool(Name = "get_nearby_traffic", ReadOnly = true)]
-    [Description("Other aircraft around the pilot, nearest first, with clock position, distance and relative altitude.")]
+    [Description("Other aircraft around the pilot, nearest first, with clock position, distance and relative altitude. The closest one is already in get_atc_context as closest_traffic.")]
     public string GetNearbyTraffic(
         [Description("Radius in nautical miles, up to 50.")] double radius_nm = 25,
         [Description("Also list aircraft parked or standing still.")] bool include_stationary = false)
@@ -88,7 +88,7 @@ public sealed class LookupTools(
         var (_, gate, telemetry, _) = atc.Snapshot();
         if (gate.Status != RadioStatus.OK) return ToolJson.Error(NotHeard);
         var targets = sim.Traffic
-            .Where(t => include_stationary || !t.OnGround || t.GroundSpeedKt >= 1)
+            .Where(t => include_stationary || t.IsMoving)
             .Select(t => TrafficPicture.Relate(t, telemetry!))
             .Where(t => t.DistanceNm <= Math.Clamp(radius_nm, 1, 50))
             .OrderBy(t => t.DistanceNm)
@@ -107,7 +107,7 @@ public sealed class LookupTools(
     }
 
     [McpServerTool(Name = "check_runway_clear", ReadOnly = true)]
-    [Description("Call before every line-up, take-off, landing or runway-crossing clearance, and when the pilot asks for a runway. Reports traffic on the runway and on final.")]
+    [Description("Traffic on a runway and on final. Call before a line-up, take-off, landing or runway-crossing clearance and when the pilot asks for a runway, unless active_runway_status in the get_atc_context result for this message already covers that runway.")]
     public async Task<string> CheckRunwayClear(
         [Description("Runway, e.g. 05L.")] string runway,
         [Description("ICAO code. Leave out for the airport in use.")] string? icao = null, CancellationToken cancellationToken = default)

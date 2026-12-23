@@ -6,6 +6,8 @@ namespace OpenATC.Server.Voice;
 public sealed record AudioClip(float[] Samples, int SampleRate)
 {
     public TimeSpan Duration => TimeSpan.FromSeconds((double)Samples.Length / SampleRate);
+
+    public static AudioClip Join(IReadOnlyList<AudioClip> parts) => new([.. parts.SelectMany(p => p.Samples)], parts[0].SampleRate);
 }
 
 /// <summary>Makes a clean voice sound like an aircraft's AM radio.</summary>
@@ -15,48 +17,62 @@ public static class VhfRadioFilter
     private const float NoiseFloor = 0.012f;
     private const float Peak = 0.9f;
 
-    /// <summary>A whole transmission: key-up click, carrier hiss, the voice, squelch tail.</summary>
-    public static AudioClip Transmission(AudioClip voice, Random? random = null)
+    /// <summary>
+    /// A whole transmission: key-up click, carrier hiss, the voice, squelch tail. Each part of the voice is passed on as
+    /// soon as it arrives, and the parts join without a seam. Silent if there is no voice at all.
+    /// </summary>
+    public static IEnumerable<AudioClip> Transmission(IEnumerable<AudioClip> voice, Random? random = null)
     {
         random ??= Random.Shared;
-        var rate = voice.SampleRate;
-        var speech = BandPass(voice.Samples, rate);
-        Compress(speech, rate);
+        BiQuadFilter[]? speechBand = null, noiseBand = null;
+        float envelope = 0;
+        var rate = 0;
+        foreach (var part in voice)
+        {
+            var leadIn = speechBand is null ? part.SampleRate * 120 / 1000 : 0;
+            rate = part.SampleRate;
+            speechBand ??= VoiceBand(rate);
+            noiseBand ??= VoiceBand(rate);
 
-        var leadIn = rate * 120 / 1000;
+            var speech = BandPass(part.Samples, speechBand);
+            Compress(speech, rate, ref envelope);
+            var output = Noise(leadIn + speech.Length, noiseBand, random);
+            for (var i = 0; i < output.Length; i++) output[i] *= NoiseFloor;
+            for (var i = 0; i < speech.Length; i++) output[leadIn + i] += speech[i];
+            if (leadIn > 0) AddClick(output, rate);
+            yield return new(Limit(output), rate);
+        }
+        if (noiseBand is null) yield break;
+
         var hold = rate * 80 / 1000;
         var tail = rate * 40 / 1000;
-        var carrier = leadIn + speech.Length + hold;
-        var output = new float[carrier + tail];
-
-        var noise = Noise(output.Length, rate, random);
-        for (var i = 0; i < carrier; i++) output[i] = noise[i] * NoiseFloor;
-        for (var i = 0; i < speech.Length; i++) output[leadIn + i] += speech[i];
+        var end = Noise(hold + tail, noiseBand, random);
+        for (var i = 0; i < hold; i++) end[i] *= NoiseFloor;
         // The carrier drops, and the receiver hisses until its squelch closes.
-        for (var i = 0; i < tail; i++) output[carrier + i] = noise[carrier + i] * 0.25f * (1 - 0.6f * i / tail);
-        AddClick(output, 0, rate);
-
-        return new(Limit(output), rate);
+        for (var i = 0; i < tail; i++) end[hold + i] *= 0.25f * (1 - 0.6f * i / tail);
+        yield return new(Limit(end), rate);
     }
 
     /// <summary>What the pilot hears when nobody answers on the frequency.</summary>
     public static AudioClip Static(int sampleRate, Random? random = null)
     {
-        var output = Noise(sampleRate * 600 / 1000, sampleRate, random ?? Random.Shared);
+        var output = Noise(sampleRate * 600 / 1000, VoiceBand(sampleRate), random ?? Random.Shared);
         var fade = sampleRate * 30 / 1000;
         for (var i = 0; i < output.Length; i++) output[i] *= 0.2f * Math.Min(1, (output.Length - i) / (float)fade);
-        AddClick(output, 0, sampleRate);
+        AddClick(output, sampleRate);
         return new(Limit(output), sampleRate);
     }
 
-    private static float[] BandPass(float[] samples, int rate)
+    /// <summary>Two sections each way: about 24 dB per octave outside the voice channel.</summary>
+    private static BiQuadFilter[] VoiceBand(int rate) =>
+    [
+        BiQuadFilter.HighPassFilter(rate, LowCutHz, 0.54f), BiQuadFilter.HighPassFilter(rate, LowCutHz, 1.31f),
+        BiQuadFilter.LowPassFilter(rate, HighCutHz, 0.54f), BiQuadFilter.LowPassFilter(rate, HighCutHz, 1.31f),
+    ];
+
+    /// <param name="filters">Carry on where the previous part ended.</param>
+    private static float[] BandPass(float[] samples, BiQuadFilter[] filters)
     {
-        // Two sections each way: about 24 dB per octave outside the voice channel.
-        BiQuadFilter[] filters =
-        [
-            BiQuadFilter.HighPassFilter(rate, LowCutHz, 0.54f), BiQuadFilter.HighPassFilter(rate, LowCutHz, 1.31f),
-            BiQuadFilter.LowPassFilter(rate, HighCutHz, 0.54f), BiQuadFilter.LowPassFilter(rate, HighCutHz, 1.31f),
-        ];
         var output = new float[samples.Length];
         for (var i = 0; i < samples.Length; i++)
         {
@@ -68,13 +84,12 @@ public static class VhfRadioFilter
     }
 
     /// <summary>Evens out loudness and rounds off the peaks, like a radio's gain control and modulator.</summary>
-    private static void Compress(float[] samples, int rate)
+    private static void Compress(float[] samples, int rate, ref float envelope)
     {
         var loudest = samples.Length == 0 ? 0 : samples.Max(Math.Abs);
         if (loudest < 1e-4f) return;
         var attack = MathF.Exp(-1f / (0.002f * rate));
         var release = MathF.Exp(-1f / (0.080f * rate));
-        float envelope = 0;
         for (var i = 0; i < samples.Length; i++)
         {
             var x = samples[i] / loudest;
@@ -86,18 +101,18 @@ public static class VhfRadioFilter
         }
     }
 
-    private static float[] Noise(int length, int rate, Random random)
+    private static float[] Noise(int length, BiQuadFilter[] filters, Random random)
     {
         var white = new float[length];
         for (var i = 0; i < length; i++) white[i] = random.NextSingle() * 2 - 1;
-        return BandPass(white, rate);
+        return BandPass(white, filters);
     }
 
-    private static void AddClick(float[] output, int start, int rate)
+    private static void AddClick(float[] output, int rate)
     {
-        var length = Math.Min(rate * 6 / 1000, output.Length - start);
+        var length = Math.Min(rate * 6 / 1000, output.Length);
         for (var i = 0; i < length; i++)
-            output[start + i] += 0.5f * MathF.Exp(-i / (0.0012f * rate)) * MathF.Sin(2 * MathF.PI * 1400 * i / rate);
+            output[i] += 0.5f * MathF.Exp(-i / (0.0012f * rate)) * MathF.Sin(2 * MathF.PI * 1400 * i / rate);
     }
 
     private static float[] Limit(float[] samples)

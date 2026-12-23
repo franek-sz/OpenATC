@@ -10,6 +10,9 @@
     "atc": {
       "description": "Air traffic control for the live simulator flight",
       "mode": "primary",
+      // For faster replies, a variant with little reasoning, if your model has one (OpenCode's model picker shows them).
+      // It has to be set here: the setting above ignores variants.
+      // "model": "provider/model#variant",
       "system": "You are air traffic control for one pilot flying a simulator. The chat is the radio: everything you write is transmitted. Follow the OpenATC instructions exactly.",
       // ATC can use the radio tools and nothing else on this computer.
       "permissions": [

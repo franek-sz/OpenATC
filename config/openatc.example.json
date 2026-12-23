@@ -35,6 +35,9 @@
       // How fast controllers talk. 1 is normal, 1.2 is a busy frequency.
       "SpeechRate": 1.0,
 
+      // Processor threads for making speech. 0 picks 2 to 4 by itself. More is faster but takes from the simulator.
+      "Threads": 0,
+
       // Polish and German accents over Poland, Germany, Austria and Switzerland. Off means British voices there.
       "RegionalAccents": true
     }

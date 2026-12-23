@@ -11,7 +11,8 @@ public interface ITtsProvider
 
     /// <param name="voices">Voices that suit the speaker, best first.</param>
     /// <param name="text">Already normalized; contains no digits or codes.</param>
-    AudioClip? Synthesize(string text, IEnumerable<ControllerVoice> voices);
+    /// <returns>The speech in consecutive parts, each made only when it is asked for, so the first can be heard early.</returns>
+    IEnumerable<AudioClip>? Synthesize(string text, IEnumerable<ControllerVoice> voices);
 }
 
 /// <summary>Piper neural voices, run on the CPU inside this process.</summary>
@@ -22,6 +23,12 @@ public sealed partial class PiperTts(OpenAtcOptions options, VoiceCatalog catalo
     /// for phrases of this length. The simulator needs that memory.
     /// </summary>
     private const int PhraseLength = 60;
+
+    /// <summary>
+    /// The pilot waits for the first phrase, so it is short: usually the callsign, which takes a tenth of a second to make
+    /// and a full second to say. That is plenty of time to make the next one.
+    /// </summary>
+    private const int FirstPhraseLength = 30;
 
     /// <summary>No region's cast needs more, and a flight should not collect the voices of every country it crosses.</summary>
     private const int MaxLoaded = 2;
@@ -37,28 +44,31 @@ public sealed partial class PiperTts(OpenAtcOptions options, VoiceCatalog catalo
     public IReadOnlyList<string> InstalledVoices => !Directory.Exists(options.Voice.VoicesFolder) ? [] :
         [.. Directory.GetDirectories(options.Voice.VoicesFolder).Where(d => ModelFile(d) is not null && File.Exists(Path.Combine(d, "tokens.txt"))).Select(d => Path.GetFileName(d)).Order()];
 
-    public AudioClip? Synthesize(string text, IEnumerable<ControllerVoice> voices)
+    public IEnumerable<AudioClip>? Synthesize(string text, IEnumerable<ControllerVoice> voices)
     {
         lock (_lock)
-            foreach (var voice in voices)
-                if (Load(voice.Model) is { } engine)
-                    return Speak(engine, voice, text);
-        return null;
+            return voices.FirstOrDefault(v => Load(v.Model) is not null) is { } voice ? Speak(voice, text) : null;
     }
 
-    private AudioClip? Speak(OfflineTts engine, ControllerVoice voice, string text)
+    private IEnumerable<AudioClip> Speak(ControllerVoice voice, string text)
     {
-        // Raising the pitch also shortens the speech, so it is spoken that much slower first.
-        var speed = (float)(Math.Clamp(options.Voice.SpeechRate, 0.5, 2) / voice.Pitch);
-        var speaker = Math.Clamp(voice.Speaker, 0, Math.Max(0, engine.NumSpeakers - 1));
-        var samples = new List<float>();
         foreach (var phrase in Phrases(text))
+            if (SpeakPhrase(voice, phrase) is { } part) yield return part;
+    }
+
+    private AudioClip? SpeakPhrase(ControllerVoice voice, string phrase)
+    {
+        lock (_lock)
         {
-            var audio = engine.Generate(phrase, speed, speaker);
-            if (audio.NumSamples > 0) samples.AddRange(audio.Samples);
+            // Looked up for each phrase: another speaker may have pushed this voice out of memory since the last one.
+            if (Load(voice.Model) is not { } engine) return null;
+            // Raising the pitch also shortens the speech, so it is spoken that much slower first.
+            var speed = (float)(Math.Clamp(options.Voice.SpeechRate, 0.5, 2) / voice.Pitch);
+            var audio = engine.Generate(phrase, speed, Math.Clamp(voice.Speaker, 0, Math.Max(0, engine.NumSpeakers - 1)));
+            var samples = audio.NumSamples > 1 ? audio.Samples : null;
             audio.Dispose();
+            return samples is null ? null : new(Resample(samples, voice.Pitch), engine.SampleRate);
         }
-        return samples.Count > 1 ? new(Resample([.. samples], voice.Pitch), engine.SampleRate) : null;
     }
 
     /// <summary>Splits where a controller would pause, or between words when a phrase has no comma to pause at.</summary>
@@ -68,7 +78,7 @@ public sealed partial class PiperTts(OpenAtcOptions options, VoiceCatalog catalo
         foreach (var part in PhraseEnd().Split(text).SelectMany(p => p.Length <= PhraseLength * 3 / 2 ? [p] : p.Split(' ')))
         {
             if (part.Length == 0) continue;
-            if (phrases.Count > 0 && phrases[^1].Length + part.Length < PhraseLength) phrases[^1] += " " + part;
+            if (phrases.Count > 0 && phrases[^1].Length + part.Length < (phrases.Count == 1 ? FirstPhraseLength : PhraseLength)) phrases[^1] += " " + part;
             else phrases.Add(part);
         }
         return phrases;
@@ -96,8 +106,7 @@ public sealed partial class PiperTts(OpenAtcOptions options, VoiceCatalog catalo
             config.Model.Vits.Model = file;
             config.Model.Vits.Tokens = tokens;
             config.Model.Vits.DataDir = Path.Combine(folder, "espeak-ng-data");
-            // The simulator needs the processor more than ATC does.
-            config.Model.NumThreads = 2;
+            config.Model.NumThreads = options.Voice.ThreadsToUse;
             config.Model.Provider = "cpu";
             var engine = new OfflineTts(config);
             if (engine.SampleRate <= 0) throw new InvalidDataException("The voice files are incomplete.");

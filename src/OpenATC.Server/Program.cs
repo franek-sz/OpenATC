@@ -52,9 +52,13 @@ if (options.Voice.Enabled)
     {
         // Another chat client has to hand its replies over itself.
         mcp.WithTools<VoiceTools>();
+        builder.Services.AddSingleton<HandedOverReplies>();
         builder.Services.Configure<McpServerOptions>(o => o.ServerInstructions = VoiceTools.Instructions);
     }
 }
+
+if (!options.Voice.Enabled || !string.IsNullOrWhiteSpace(options.OpenCodeUrl))
+    builder.Services.PostConfigure<McpServerOptions>(VoiceTools.HideSay);
 
 if (options.Mode == SimMode.Mock)
 {

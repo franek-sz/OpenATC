@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 using OpenATC.Server.Services;
 
@@ -16,6 +17,8 @@ public sealed class RadioVoice(
     /// <summary>Calls that pile up behind this many are stale by the time they could be heard.</summary>
     private readonly Channel<(string? Text, Speaker Speaker)> _queue =
         Channel.CreateBounded<(string?, Speaker)>(new BoundedChannelOptions(6) { FullMode = BoundedChannelFullMode.DropOldest });
+
+    internal int Waiting => _queue.Reader.Count;
 
     public Speaker CurrentSpeaker()
     {
@@ -48,44 +51,69 @@ public sealed class RadioVoice(
         return _queue.Writer.TryWrite((unanswered ? null : text, speaker));
     }
 
+    /// <summary>What the pilot hears, in consecutive parts that are made as they are asked for. Empty when there is nothing to hear.</summary>
     /// <param name="text">Null for the static of an unanswered call.</param>
-    public AudioClip? Render(string? text, Speaker speaker)
+    public IEnumerable<AudioClip> Render(string? text, Speaker speaker)
     {
-        if (text is null) return VhfRadioFilter.Static(StaticSampleRate);
+        if (text is null) return [VhfRadioFilter.Static(StaticSampleRate)];
         var spoken = RadioSpeechNormalizer.Normalize(text, speaker.Style, speaker.Callsign);
-        if (spoken.Length == 0) return null;
+        if (spoken.Length == 0) return [];
         var voices = catalog.For(speaker.Role, speaker.Airport, options.Voice.RegionalAccents).ToList();
         foreach (var engine in engines)
             if (engine.Synthesize(spoken, voices) is { } voice) return VhfRadioFilter.Transmission(voice);
         logger.LogWarning("No voice is installed, so ATC stays silent. Run scripts/install-voices.ps1");
-        return null;
+        return [];
+    }
+
+    /// <summary>Plays a transmission while the rest of it is still being made. Completes when it has been heard.</summary>
+    /// <returns>False when there was nothing to hear.</returns>
+    public async Task<bool> SpeakAsync(string? text, Speaker speaker, CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var parts = Channel.CreateUnbounded<AudioClip>(new() { SingleReader = true, SingleWriter = true });
+        var rendering = Task.Run(() =>
+        {
+            try
+            {
+                foreach (var part in Render(text, speaker))
+                {
+                    parts.Writer.TryWrite(part);
+                    if (cancellationToken.IsCancellationRequested) return;
+                }
+            }
+            catch (Exception e)
+            {
+                // A failing voice must not take the flight's text ATC down with it.
+                logger.LogError(e, "ATC speech failed");
+            }
+            finally
+            {
+                parts.Writer.Complete();
+            }
+        }, CancellationToken.None);
+
+        if (!await parts.Reader.WaitToReadAsync(cancellationToken)) return false;
+        logger.LogInformation("{Role} at {Airport} on the radio after {Delay} ms: {Text}", speaker.Role, speaker.Airport ?? "-",
+            (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds, text ?? "static");
+        await output.PlayAsync(parts.Reader.ReadAllAsync(cancellationToken), cancellationToken);
+        await rendering;
+        return true;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Loading a voice takes a moment and the first call should not wait for it. Also keeps startup from blocking.
         await Task.Yield();
-        Try(() => Render("Radio check", CurrentSpeaker()));
-
-        await foreach (var (text, speaker) in _queue.Reader.ReadAllAsync(stoppingToken))
-        {
-            if (Try(() => Render(text, speaker)) is not { } clip) continue;
-            logger.LogInformation("{Role} at {Airport} on the radio: {Text}", speaker.Role, speaker.Airport ?? "-", text ?? "static");
-            await output.PlayAsync(clip, stoppingToken);
-        }
-    }
-
-    /// <summary>A failing voice must not take the flight's text ATC down with it.</summary>
-    private AudioClip? Try(Func<AudioClip?> render)
-    {
         try
         {
-            return render();
+            foreach (var _ in Render("Radio check", CurrentSpeaker())) { }
         }
         catch (Exception e)
         {
-            logger.LogError(e, "ATC speech failed");
-            return null;
+            logger.LogError(e, "The ATC voice could not be prepared");
         }
+
+        await foreach (var (text, speaker) in _queue.Reader.ReadAllAsync(stoppingToken))
+            await SpeakAsync(text, speaker, stoppingToken);
     }
 }

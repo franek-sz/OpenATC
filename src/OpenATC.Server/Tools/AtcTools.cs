@@ -3,16 +3,24 @@ using ModelContextProtocol.Server;
 using OpenATC.Server.Navigation;
 using OpenATC.Server.Services;
 using OpenATC.Server.SimConnect;
+using OpenATC.Server.Voice;
 
 namespace OpenATC.Server.Tools;
 
 [McpServerToolType]
-public sealed class AtcTools(AtcStateMachine atc, ISimConnectClient sim, AirportDirectory airports, EnrouteCenters centers, OpenAtcOptions options, TimeProvider time)
+public sealed class AtcTools(
+    AtcStateMachine atc, ISimConnectClient sim, AirportDirectory airports, EnrouteCenters centers, WeatherClient weather,
+    OpenAtcOptions options, TimeProvider time, HandedOverReplies? replies = null)
 {
+    /// <summary>Aircraft are known up to 50 NM from the pilot, so within this distance the whole final is in view.</summary>
+    private const double RunwayInViewNm = 40;
+    private const double TrafficOfInterestNm = 25;
+
     [McpServerTool(Name = "get_atc_context", ReadOnly = true)]
-    [Description("Call this before answering EVERY pilot message. Checks the frequency dialed in the cockpit and says who may reply (radio_status), then returns the aircraft, weather, phraseology region and current ATC state.")]
+    [Description("Call this before answering EVERY pilot message. Checks the frequency dialed in the cockpit and says who may reply (radio_status), then returns the aircraft, weather, phraseology region, current ATC state, the airport's frequencies and runways, traffic on the assigned runway and the closest traffic.")]
     public async Task<string> GetAtcContext(CancellationToken cancellationToken)
     {
+        replies?.PilotCalled();
         var (state, gate, telemetry, plan) = atc.Snapshot();
         var nearest = telemetry is null ? null : airports.Nearest(telemetry);
         if (gate.Status == RadioStatus.OK) await airports.GetAsync(Region.RelevantAirport(state, nearest), cancellationToken);
@@ -47,7 +55,8 @@ public sealed class AtcTools(AtcStateMachine atc, ISimConnectClient sim, Airport
         [Description("Assigned gate or stand.")] string? gate = null,
         [Description("Assigned transponder code, four digits 0-7.")] string? squawk = null,
         [Description("Cleared route: SID and airway route, or taxi route.")] string? route = null,
-        [Description("One-line summary of the clearance being issued. Does not replace the other fields: also set runway, cleared_altitude_ft, squawk and route.")] string? clearance = null)
+        [Description("One-line summary of the clearance being issued. Does not replace the other fields: also set runway, cleared_altitude_ft, squawk and route.")] string? clearance = null,
+        [Description("Your radio transmission, word for word as you are about to write it. It is played in the pilot's headset once the update is applied, so do not call speak_transmission as well.")] string? say = null)
     {
         var result = atc.Apply(new AtcUpdate
         {
@@ -68,8 +77,11 @@ public sealed class AtcTools(AtcStateMachine atc, ISimConnectClient sim, Airport
             Clearance = clearance,
         });
 
+        // Spoken after the update, which names the controller on first contact, and never if it was refused.
+        bool? played = result.Applied && !string.IsNullOrWhiteSpace(say) ? replies?.Speak(say) : null;
+
         return ToolJson.Serialize(result.Applied
-            ? new { result.Applied, Warnings = result.Warnings.Count > 0 ? result.Warnings : null, AtcState = Describe(result.State) }
+            ? new { result.Applied, Played = played, Warnings = result.Warnings.Count > 0 ? result.Warnings : null, AtcState = Describe(result.State) }
             : new { result.Applied, result.Errors });
     }
 
@@ -133,6 +145,13 @@ public sealed class AtcTools(AtcStateMachine atc, ISimConnectClient sim, Airport
                 Departure = List(airport, ControllerRole.Departure),
                 Approach = List(airport, ControllerRole.Approach),
             },
+            // What most replies need, so that it does not cost another round trip to look it up.
+            Runways = airport?.Runways.SelectMany(r => r.Ends)
+                .Select(e => $"{e.Name}: heading {airport.HeadingMagnetic(e):000}, {e.LengthM:0} m"),
+            ActiveRunwayStatus = airport is null ? null : ActiveRunway(state, airport, t),
+            ClosestTraffic = TrafficPicture.Closest(sim.Traffic, t, TrafficOfInterestNm) is { } traffic ? TrafficPicture.Describe(traffic)
+                : $"no {(t.OnGround ? "moving" : "airborne")} traffic within {TrafficOfInterestNm:0} NM",
+            Metar = weather.Cached(region.Airport)?.Raw,
             NearestCenter = center is null ? null : $"{center.Name} {center.Frequency:0.000}",
             Aircraft = new
             {
@@ -169,6 +188,14 @@ public sealed class AtcTools(AtcStateMachine atc, ISimConnectClient sim, Airport
                 TemperatureC = Whole(t.TemperatureC),
             },
         };
+    }
+
+    private object? ActiveRunway(AtcState state, AirportLayout airport, AircraftTelemetry t)
+    {
+        if (airport.FindRunway(state.Runway) is not { } runway
+            || Geo.DistanceNm(t.Latitude, t.Longitude, airport.Latitude, airport.Longitude) > RunwayInViewNm) return null;
+        var check = RunwayChecker.Check(airport, runway, sim.Traffic);
+        return new { check.Runway, check.Advice, Traffic = EventWatcher.Describe(check) };
     }
 
     private static string[]? List(AirportLayout airport, ControllerRole role) =>

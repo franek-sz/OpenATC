@@ -89,7 +89,7 @@ OpenATC is a standard **Streamable HTTP MCP server** (`http://127.0.0.1:5210/mcp
 | **Gemini CLI** | Standalone MCP | Reactive | Yes (`speak_transmission`) | `.\start-openbot.bat` + `settings.json` |
 | **Cursor / VS Code / Any HTTP MCP client** | Standalone MCP | Reactive | Yes (`speak_transmission`) | `.\start-openbot.bat` + MCP URL |
 
-> **Why the difference?** When launched via `scripts/start-openatc.ps1`, OpenATC connects to OpenCode's local server API to push proactive controller callouts and listen to finished replies for TTS automatically. When run standalone (`start-openbot.bat`), OpenATC exposes `speak_transmission` as an MCP tool so any client can play replies through the VHF voice pipeline.
+> **Why the difference?** When launched via `scripts/start-openatc.ps1`, OpenATC connects to OpenCode's local server API to push proactive controller callouts and listen to finished replies for TTS automatically. When run standalone (`start-openbot.bat`), OpenATC adds a `say` parameter to `update_atc_state` (records the clearance and speaks it in one call) and a `speak_transmission` tool for replies that change nothing, so any client can play replies through the VHF voice pipeline.
 
 ---
 
@@ -117,6 +117,7 @@ Copy `config/openatc.example.json` to `config/openatc.json` (gitignored):
       "OutputDevice": "",        // e.g. "Headset" (blank = Windows default)
       "Volume": 0.8,
       "SpeechRate": 1.0,
+      "Threads": 0,              // speech synthesis threads (0 = automatic, 2-4)
       "RegionalAccents": true
     }
   }
@@ -132,10 +133,10 @@ Copy `config/openatc.example.json` to `config/openatc.json` (gitignored):
 This builds OpenATC, starts a private `opencode serve` on port `5211` and OpenATC on `5210`, and opens the ATC chat with `prompts/opencode.jsonc` (sandboxed so the `atc` agent can only call OpenATC tools). Closing the chat stops both.
 
 #### Option B: With OpenBot, Claude Code, Codex, Gemini CLI, or Any HTTP MCP Client
-Double-click **`start-openbot.bat`** (or run `.\start-openbot.bat` in PowerShell). It builds and runs OpenATC standalone at `http://127.0.0.1:5210/mcp` with voice enabled (`speak_transmission`).
+Double-click **`start-openbot.bat`** (or run `.\start-openbot.bat` in PowerShell). It builds and runs OpenATC standalone at `http://127.0.0.1:5210/mcp` with voice enabled (`say` / `speak_transmission`).
 
 Then connect your harness:
-- **OpenBot:** Add a **Streamable HTTP** MCP server pointing to `http://127.0.0.1:5210/mcp`, and paste the instructions from `prompts/AGENTS.md`, `prompts/atc-core.md`, `prompts/phraseology-icao.md`, and `prompts/phraseology-faa.md` into your agent prompt (plus a reminder to call `speak_transmission` on every reply if your client doesn't read MCP server instructions).
+- **OpenBot:** Add a **Streamable HTTP** MCP server pointing to `http://127.0.0.1:5210/mcp`, and paste the instructions from `prompts/AGENTS.md`, `prompts/atc-core.md`, `prompts/phraseology-icao.md`, and `prompts/phraseology-faa.md` into your agent prompt (they also tell the model how to pass its replies on to the voice).
 - **Claude Code:**
   ```powershell
   claude mcp add --transport http openatc http://127.0.0.1:5210/mcp
@@ -189,8 +190,8 @@ Invoke-RestMethod http://127.0.0.1:5210/voice/say -Method Post -ContentType appl
 
 | Tool | Purpose |
 |---|---|
-| `get_atc_context` | Live cockpit snapshot: radio frequency gate (`OK` / `WRONG_PREVIOUS` / `NO_RESPONSE` / `SIM_DISCONNECTED`), aircraft state, `current_stand`, weather at aircraft, airport frequencies, nearest center, wake category, phraseology region, and active ATC state. |
-| `update_atc_state` | Records clearances, phase transitions, runways, gates, altitudes, squawks, and frequency handoffs (validated against real in-sim airport frequencies). |
+| `get_atc_context` | Live cockpit snapshot: radio frequency gate (`OK` / `WRONG_PREVIOUS` / `NO_RESPONSE` / `SIM_DISCONNECTED`), aircraft state, `current_stand`, weather at aircraft, airport frequencies, runways, traffic on the assigned runway, closest traffic, recent METAR, nearest center, wake category, phraseology region, and active ATC state. |
+| `update_atc_state` | Records clearances, phase transitions, runways, gates, altitudes, squawks, and frequency handoffs (validated against real in-sim airport frequencies). In standalone mode, `say` also speaks the transmission. |
 | `start_new_flight` | Resets all ATC state for a fresh flight. |
 | `load_simbrief_plan` | Fetches your latest SimBrief OFP (callsign, aircraft, SID/STAR, route, cruise FL, planned runways, TOD). |
 | `get_airport_info` | Runways, headings/lengths, elevation, transition altitude, and COM frequencies from MSFS 2024. |
@@ -199,7 +200,18 @@ Invoke-RestMethod http://127.0.0.1:5210/voice/say -Method Post -ContentType appl
 | `check_runway_clear` | Checks runway occupancy, 5 NM final, and crossing-runway finals (`CLEAR` / `IMMEDIATE_DEPARTURE_ONLY` / `HOLD_SHORT`). |
 | `get_taxi_route` | Shortest-path taxiway routing to a runway holding point or stand, with runway crossings and `FALLBACK_PREFERRED_ROUTE` handling. |
 | `find_available_gates` | Finds free stands large enough for your live wingspan (skipping FSLTL-occupied stands), or validates a requested gate. |
-| `speak_transmission` | *(Standalone mode only)* Plays an ATC reply through the local VHF voice pipeline. |
+| `speak_transmission` | *(Standalone mode only)* Plays an ATC reply that changes no state through the local VHF voice pipeline. |
+
+---
+
+## Faster Replies
+
+Most of the wait is the model thinking and making rounds of tool calls. A routine call should take two or three rounds: the context, the state update (which also speaks), and the written reply.
+
+- **Pick a fast model and turn its reasoning down.** ATC needs quick, rule-following replies rather than deep thought.
+- **OpenCode:** Reasoning levels are model *variants*, written after a `#`. Set one on the `atc` agent in `prompts/opencode.jsonc`, e.g. `"model": "provider/model#low"`. The top-level `"model"` setting ignores variants, variant names differ per model, and an unknown one is an error.
+- **OpenBot and other clients:** Choose a fast model and the lowest reasoning/thinking level offered. If you pasted the prompts into your agent, paste the current `prompts/AGENTS.md` and `prompts/atc-core.md` again after updating OpenATC.
+- **Voice:** Speech starts after the first phrase, while the rest is still being made. The server log shows the delay (`on the radio after ... ms`). If it is long, raise `Voice.Threads`; if the simulator stutters when ATC talks, lower it.
 
 ---
 
@@ -240,6 +252,6 @@ Downloaded neural voices are [Piper](https://github.com/OHF-Voice/piper1-gpl) mo
 
 - **British (`en_GB-vctk`):** [VCTK](https://datashare.ed.ac.uk/handle/10283/3443) — CC BY 4.0
 - **American (`en_US-libritts_r`):** [LibriTTS-R](http://www.openslr.org/141/) — CC BY 4.0
-- **Polish (`gosia`, `darkman`) & German ([Thorsten](https://github.com/thorstenMueller/Thorsten-Voice)):** CC0
+- **Polish (`darkman`) & German ([Thorsten](https://github.com/thorstenMueller/Thorsten-Voice)):** CC0
 
 > **Note on redistribution:** `sherpa-onnx` 1.x includes `espeak-ng` (GPL-3.0). That only affects distributing pre-compiled binaries; sharing or cloning the OpenATC source code is unaffected.

@@ -91,6 +91,9 @@ public sealed partial record AirportLayout
     public RunwayEnd? FindRunway(string? name) =>
         NormalizeRunway(name) is { } id ? Runways.SelectMany(r => r.Ends).FirstOrDefault(e => e.Name == id) : null;
 
+    public int HeadingMagnetic(RunwayEnd end) =>
+        (int)Math.Round(Geo.Normalize(end.HeadingTrue - MagneticVariationDeg)) is var heading and > 0 ? heading : 360;
+
     /// <summary>"rwy 5l" and "05L" both become "05L"; null if it is not a runway designator.</summary>
     public static string? NormalizeRunway(string? value)
     {

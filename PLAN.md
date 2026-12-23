@@ -238,38 +238,46 @@ OpenATC/
 - Implement debounced triggers for hold-short, airborne Departure handoff, step-climb, TOD descent, Approach/Tower handoffs, runway vacate, missed-handoff reminder, and FSLTL traffic alerts.
 - **Done when:** A full gate-to-gate IFR flight runs with ATC proactively handing you off, stepping you up, clearing TOD descent, and assigning a taxi-in route after landing.
 
-### Phase 6 — Polish, Departure Frequency UX & Launcher *(In Progress)*
+### Phase 6 — Polish, Departure Frequency UX & Launcher *(Done)*
 - Create `scripts/start-openatc.ps1` to launch `opencode serve`, OpenATC, and attach the OpenCode TUI in one command *(Done)*.
-- Document setup and customization of `.md` rules in `README.md` *(Done)*.
+- Create `start-openbot.bat` standalone launcher for OpenBot and other HTTP MCP harnesses *(Done)*.
+- Document setup, harnesses, and customization of `.md` rules in `README.md` *(Done)*.
 - Clean up FSLTL traffic labels (`$$:` prefix, duplicate flight numbers), add `current_stand` to `get_atc_context`, and deduplicate airport frequencies *(Done)*.
-- Update `prompts/` so IFR clearances always include departure frequency, and Tower takeoff clearances include *"after departure, expect `<Departure>` `<freq>`"* when no departure frequency was issued yet (allowing the pilot to pre-load COM1 Standby).
-- *(Optional)* Add a lightweight built-in OpenATC Radio Web UI (`http://127.0.0.1:5210/`) if 100% invisible proactive triggers and harness-independent operation are desired.
+- Expand `prompts/` (`atc-core.md`, `phraseology-icao.md`, `phraseology-faa.md`) with departure frequency on takeoff/clearance, readback rules, go-around/RTO, and full `MAYDAY`/`PAN-PAN` emergency playbooks *(Done)*.
 
-### Phase 7 — Local Text-to-Speech (TTS) & VHF Aviation Radio Overlay ($0 Extra Cost)
+### Phase 7 — Local Text-to-Speech (TTS) & VHF Aviation Radio Overlay ($0 Extra Cost) *(Done & Live-Verified)*
 Add realistic ATC voice output with a VHF radio filter while keeping existing ~$20 AI subscriptions (zero paid TTS APIs, 0 MB GPU VRAM impact on MSFS 2024).
 
 - **Local Neural TTS Engine (`ITtsProvider`):**
-  - Support **Piper TTS** (local ONNX, ~80 ms CPU latency, regional accents for US, UK, Polish, German, French, Spanish, etc.) and/or **Kokoro-82M ONNX** (ultra-natural US/UK voices, ~200 ms CPU latency).
-  - Fallback to Windows built-in SAPI if no local voice model is installed.
+  - Support **Piper TTS** (local ONNX via `sherpa-onnx`, CPU-only, regional accents for US, GB, PL, DE) with Windows built-in SAPI fallback.
 - **Aviation Speech Normalizer (`RadioSpeechNormalizer`):**
-  - Normalizes raw ATC text before synthesis so numbers and codes sound authentic:
-    - Frequencies: `118.305` → *"one one eight decimal three zero five"* (ICAO) / *"one one eight point three zero five"* (FAA).
-    - Runways: `05L` → *"zero five left"*, `29` → *"two niner"*.
-    - Levels, pressure & squawk: `FL360` → *"flight level three six zero"*, `QNH 1011` → *"Q N H one zero one one"*, `29.92` → *"two niner niner two"*, squawk `2341` → *"two three four one"*.
-    - Taxiways & letters: `A1`, `C1`, `B3` → *"Alpha one"*, *"Charlie one"*, *"Bravo three"*; `9` → *"niner"*.
+  - Normalizes raw ATC text before synthesis (frequencies, runways, FLs, QNH/altimeter, squawks, phonetic taxiways, `9` → *"niner"*).
 - **VHF AM Radio DSP Filter (`VhfRadioFilter` via `NAudio`):**
-  - 300 Hz–3,000 Hz narrowband bandpass filter.
-  - Dynamic range compression + light soft-clipping for authentic AM aviation headset grit.
-  - Subtle VHF static floor mixed under speech (plus a short static burst sound when `radio_status == NO_RESPONSE`).
-  - Crisp PTT key-up click at start and ~40 ms squelch tail (`kssht`) at end of every transmission.
-  - Configurable output audio device (e.g., route ATC to headset while MSFS stays on speakers), volume, and enable/disable toggle in `config/openatc.json`.
-- **Per-Position & Regional Voice Assignment:**
-  - Distinct voice/pitch per controller position (`Delivery`, `Ground`, `Tower`, `Departure`, `Center`, `Approach`) so every handoff sounds like a different controller.
-  - Regional accent selection by airport ICAO prefix (`K*` → US, `EG*` → UK, `EP*`/`ED*`/`LF*` → regional European voices when installed, with clean fallback).
-- **Subscription-Friendly Harness Integration (Zero Extra Token Cost):**
-  - **OpenCode SSE listener (primary):** Subscribes to finished assistant replies from `opencode serve` and plays them automatically—zero extra tool calls, zero extra tokens, works seamlessly for both pilot-initiated and proactive `[ATC_EVENT]` transmissions.
-  - **Universal MCP hook (fallback for OpenBot / Claude Code / Codex / Gemini):** Optional `speak_transmission` tool or `spoken_text` parameter so any MCP client can trigger local VHF playback.
-- **Done when:** Every ATC transmission plays automatically in your headset with proper aviation number pronunciation, distinct controller voices per handoff, and a realistic VHF bandpass + PTT click/squelch effect at $0 extra monthly cost.
+  - 300 Hz–3,000 Hz narrowband bandpass, dynamic compression/soft-clipping, subtle VHF static floor (+ static burst on `NO_RESPONSE`), PTT key-up click + squelch tail, and configurable Windows output device/volume/speech rate.
+- **Per-Position & Regional Voice Assignment (`data/voices.json`):**
+  - Distinct voice/pitch per controller position and regional accents by airport ICAO prefix.
+- **Subscription-Friendly Harness Integration:**
+  - **OpenCode SSE listener (`OpenCodeListener`):** Automatically speaks finished assistant replies from `opencode serve` (zero extra tokens).
+  - **Universal MCP hook (`speak_transmission`):** Automatically exposed in standalone mode for OpenBot / Claude Code / Codex / Gemini CLI.
+
+### Phase 8 — Response Latency & Roundtrip Optimization *(Implemented — Awaiting Live Test)*
+Cut typical ATC response latency from 10–45 s (5–6 sequential MCP turns) down to **~2–6 s (2–3 turns)** across all harnesses, and minimize time-to-first-audio without sacrificing accuracy.
+
+- **1. Bundle Voice Into `update_atc_state` (`say` parameter):**
+  - Add an optional `say` parameter to `update_atc_state` so standalone MCP harnesses (OpenBot, Claude Code, Codex, Gemini CLI) record clearances/handoffs **and** trigger local VHF voice playback in a single tool call—eliminating the extra trailing `speak_transmission` roundtrip.
+  - Keep `speak_transmission` for no-state-change replies (e.g., pure readback acknowledgements or static), and deduplicate consecutive identical transmissions so a model calling both never double-speaks.
+  - Update `VoiceTools.Instructions` and `prompts/AGENTS.md` to prefer `update_atc_state(..., say=...)` whenever state changes.
+- **2. Richer `get_atc_context` Snapshot (Cut Routine Lookup Roundtrips):**
+  - Include compact airport `runways` (name, magnetic heading, length) directly inside `get_atc_context` when the relevant airport is cached—eliminating routine `get_airport_info` calls (including during emergency returns).
+  - Include compact `active_runway_status` (for `state.Runway` when on ground / within terminal airspace) and closest moving traffic advisory directly inside `get_atc_context`—eliminating extra `check_runway_clear` / `get_nearby_traffic` roundtrips on routine calls while keeping dedicated tools for *other* requested runways (e.g., `05L`) or full traffic scans.
+  - Include cached METAR (`metar`) in `get_atc_context` when already present in the 5-minute weather cache (zero network wait).
+- **3. Phrase-Streaming Local TTS (`PiperTts` + `RadioVoice`):**
+  - Play the first synthesized phrase immediately (with PTT key-up click) while synthesizing subsequent phrases in parallel/pipelined order, appending the squelch tail on the final phrase—dropping time-to-first-word on multi-sentence clearances/emergencies from ~1 s to ~150–250 ms.
+  - Expose configurable `Voice.Threads` (default `2`–`4`) in `config/openatc.json` so users can tune CPU synthesis speed vs. MSFS headroom.
+- **4. Parallel Tool-Calling Prompt Hygiene:**
+  - Instruct models in `prompts/AGENTS.md` to batch independent lookups in parallel (e.g., `get_taxi_route` + `check_runway_clear` in one turn) instead of calling tools sequentially.
+  - Document low-latency thinking/model settings for OpenCode and OpenBot in `README.md`.
+- **Done when:** Routine clearance, taxi, takeoff, and emergency responses complete in **2–3 LLM turns** (≤ 6 s on fast/low-thinking models), voice begins playing immediately on `update_atc_state(..., say=...)` with no double-speaking, and all unit + MCP integration tests pass.
 
 ---
 

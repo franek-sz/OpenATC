@@ -22,7 +22,7 @@ public sealed class WindowsTts(OpenAtcOptions options) : ITtsProvider
         }
     }
 
-    public AudioClip? Synthesize(string text, IEnumerable<ControllerVoice> voices)
+    public IEnumerable<AudioClip>? Synthesize(string text, IEnumerable<ControllerVoice> voices)
     {
         if (InstalledVoices is not { Count: > 0 } installed) return null;
         // Windows brings only a voice or two, so the cast's own numbers decide who sounds like what.
@@ -40,6 +40,6 @@ public sealed class WindowsTts(OpenAtcOptions options) : ITtsProvider
         var bytes = stream.ToArray();
         var samples = new float[bytes.Length / 2];
         for (var i = 0; i < samples.Length; i++) samples[i] = BitConverter.ToInt16(bytes, i * 2) / 32768f;
-        return samples.Length < 2 ? null : new(PiperTts.Resample(samples, pitch), SampleRate);
+        return samples.Length < 2 ? null : [new(PiperTts.Resample(samples, pitch), SampleRate)];
     }
 }

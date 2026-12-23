@@ -6,6 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using OpenATC.Server.Services;
+using OpenATC.Server.SimConnect;
 using OpenATC.Server.Voice;
 
 namespace OpenATC.Tests;
@@ -122,6 +124,89 @@ public sealed class McpServerTests : IAsyncLifetime
             new HttpClientTransportOptions { Endpoint = new Uri(http.BaseAddress!, "/mcp") }, http));
         Assert.DoesNotContain("speak_transmission", (await mcp.ListToolsAsync()).Select(t => t.Name));
         Assert.Null(mcp.ServerInstructions);
+    }
+
+    [Fact]
+    public async Task SayRecordsAndSpeaksInOneCall()
+    {
+        while (Tts.Spoken.TryTake(out _)) { }
+        const string readback = "LOT 123, readback correct, contact Warsaw Ground 121.905";
+        // A refused update must not reach the pilot's ears.
+        var refused = await Call("update_atc_state", new() { ["squawk"] = "9999", ["say"] = "LOT 123, squawk 9999" });
+        Assert.False(refused.GetProperty("applied").GetBoolean());
+        Assert.False(refused.TryGetProperty("played", out _));
+
+        var update = await Call("update_atc_state", new()
+        {
+            ["controller"] = "Warsaw Delivery", ["callsign"] = "LOT 123", ["origin"] = "EPWA",
+            ["handoff_controller"] = "Warsaw Ground", ["handoff_frequency"] = 121.905, ["say"] = readback,
+        });
+        Assert.True(update.GetProperty("applied").GetBoolean() && update.GetProperty("played").GetBoolean());
+        // Once more by the other tool, as some models do.
+        Assert.True((await Call("speak_transmission", new() { ["text"] = readback })).GetProperty("played").GetBoolean());
+        await Call("get_atc_context");
+        await Call("speak_transmission", new() { ["text"] = "LOT 123, goodbye" });
+
+        Assert.True(Tts.Spoken.TryTake(out var first, TimeSpan.FromSeconds(10)));
+        Assert.Equal("Lot one two three, readback correct, contact Warsaw Ground one two one decimal niner zero five", first.Text);
+        // Still the voice of Delivery, whom the pilot is tuned to.
+        Assert.Equal(VoiceCatalog.Load().For(ControllerRole.Delivery, "EPWA", true).First(), first.Voice);
+        Assert.True(Tts.Spoken.TryTake(out var second, TimeSpan.FromSeconds(10)));
+        Assert.Equal("Lot one two three, goodbye", second.Text);
+        Assert.DoesNotContain("played", (await Call("update_atc_state", new() { ["handoff_controller"] = "Warsaw Ground", ["handoff_frequency"] = 121.905 })).GetRawText());
+    }
+
+    [Theory]
+    [InlineData("OpenAtc:OpenCodeUrl", "http://127.0.0.1:9")]
+    [InlineData("OpenAtc:Voice:Enabled", "false")]
+    public async Task SayIsOnlyOfferedWhereSomethingSpeaksIt(string setting, string value)
+    {
+        static string[] Parameters(IEnumerable<McpClientTool> tools) =>
+            [.. tools.Single(t => t.Name == "update_atc_state").JsonSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name)];
+        var offered = Parameters(await _mcp.ListToolsAsync());
+        Assert.Contains("say", offered);
+
+        await using var other = _server.WithWebHostBuilder(b => b.UseSetting(setting, value));
+        var http = other.CreateClient();
+        await using var mcp = await McpClient.CreateAsync(new HttpClientTransport(
+            new HttpClientTransportOptions { Endpoint = new Uri(http.BaseAddress!, "/mcp") }, http));
+        Assert.Equal(offered.Where(p => p != "say"), Parameters(await mcp.ListToolsAsync()));
+        var result = await mcp.CallToolAsync("update_atc_state", new Dictionary<string, object?> { ["controller"] = "Warsaw Delivery", ["say"] = "hello" });
+        Assert.DoesNotContain("played", result.Content.OfType<TextContentBlock>().Single().Text);
+    }
+
+    [Fact]
+    public async Task ContextAnswersTheRoutineLookups()
+    {
+        var context = await Call("get_atc_context");
+        Assert.Equal(["11: heading 084, 3000 m", "29: heading 264, 3000 m", "15: heading 174, 2000 m", "33: heading 354, 2000 m"],
+            context.GetProperty("runways").EnumerateArray().Select(r => r.GetString()));
+        Assert.Equal("no moving traffic within 25 NM", context.GetProperty("closest_traffic").GetString());
+        Assert.False(context.TryGetProperty("active_runway_status", out _));
+        Assert.False(context.TryGetProperty("metar", out _));
+
+        await Call("update_atc_state", new() { ["controller"] = "Warsaw Tower", ["origin"] = "EPWA", ["runway"] = "11" });
+        TrafficAircraft[] traffic = [NavigationTests.At(-1500 - 2 * 1852, 0, false, 90, 650, -700), NavigationTests.At(-50, -600)];
+        (await _http.PostAsJsonAsync("/mock/traffic", traffic)).EnsureSuccessStatusCode();
+        context = await Call("get_atc_context");
+        // The same answer as the tool it replaces.
+        var check = await Call("check_runway_clear", new() { ["runway"] = "11" });
+        var status = context.GetProperty("active_runway_status");
+        Assert.Equal("HOLD_SHORT", status.GetProperty("advice").GetString());
+        Assert.Equal(check.GetProperty("traffic").GetString(), status.GetProperty("traffic").GetString());
+        // The parked aircraft next door is nearer, but going nowhere.
+        Assert.Contains("ft above", context.GetProperty("closest_traffic").GetString());
+
+        // Too far out to see the runway's traffic, so nothing is claimed about it.
+        (await _http.PostAsJsonAsync("/mock/aircraft", new { latitude = 53.5, onGround = false })).EnsureSuccessStatusCode();
+        context = await Call("get_atc_context");
+        Assert.False(context.TryGetProperty("active_runway_status", out _));
+        Assert.Equal("no airborne traffic within 25 NM", context.GetProperty("closest_traffic").GetString());
+
+        await Tune(122.8);
+        var unheard = (await Call("get_atc_context")).GetRawText();
+        Assert.DoesNotContain("traffic", unheard);
+        Assert.DoesNotContain("runway", unheard);
     }
 
     [Fact]

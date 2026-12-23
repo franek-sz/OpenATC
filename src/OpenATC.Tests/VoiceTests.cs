@@ -13,21 +13,40 @@ internal sealed class FakeTts : ITtsProvider
     public string Name => "Fake";
     public IReadOnlyList<string> InstalledVoices => ["fake"];
 
-    public AudioClip? Synthesize(string text, IEnumerable<ControllerVoice> voices)
+    /// <summary>Set to hold back everything after the first part of a transmission.</summary>
+    public ManualResetEventSlim? RestMayFollow { get; set; }
+
+    public IEnumerable<AudioClip>? Synthesize(string text, IEnumerable<ControllerVoice> voices)
     {
         if (text != "Radio check") Spoken.Add((text, voices.First()));
-        return new(new float[2205], 22050);
+        return Parts();
+
+        IEnumerable<AudioClip> Parts()
+        {
+            yield return new(new float[2205], 22050);
+            if (RestMayFollow is not { } rest) yield break;
+            if (!rest.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException();
+            yield return new(new float[2205], 22050);
+        }
     }
 }
 
 internal sealed class FakeAudio : IAudioOutput
 {
+    /// <summary>Whole transmissions.</summary>
     public BlockingCollection<AudioClip> Played { get; } = [];
+    /// <summary>Parts, as soon as they arrive.</summary>
+    public BlockingCollection<AudioClip> Heard { get; } = [];
     public IReadOnlyList<string> Devices => [];
-    public Task PlayAsync(AudioClip clip, CancellationToken cancellationToken)
+    public async Task PlayAsync(IAsyncEnumerable<AudioClip> parts, CancellationToken cancellationToken)
     {
-        Played.Add(clip, cancellationToken);
-        return Task.CompletedTask;
+        var all = new List<AudioClip>();
+        await foreach (var part in parts.WithCancellation(cancellationToken))
+        {
+            all.Add(part);
+            Heard.Add(part, cancellationToken);
+        }
+        Played.Add(AudioClip.Join(all), cancellationToken);
     }
 }
 
@@ -91,6 +110,8 @@ public sealed class VhfRadioFilterTests
     private static AudioClip Tone(double hz) =>
         new([.. Enumerable.Range(0, Rate).Select(i => (float)(0.5 * Math.Sin(2 * Math.PI * hz * i / Rate)))], Rate);
 
+    private static AudioClip Transmission(params AudioClip[] voice) => AudioClip.Join([.. VhfRadioFilter.Transmission(voice, new Random(1))]);
+
     /// <summary>Loudness of one frequency, in the middle of the transmission.</summary>
     private static double Level(AudioClip clip, double hz)
     {
@@ -118,7 +139,7 @@ public sealed class VhfRadioFilterTests
         double Kept(double hz)
         {
             var mix = new AudioClip([.. Tone(1000).Samples.Zip(Tone(hz).Samples, (a, b) => a + b)], Rate);
-            var heard = VhfRadioFilter.Transmission(mix, new Random(1));
+            var heard = Transmission(mix);
             return 20 * Math.Log10(Level(heard, hz) / Level(heard, 1000));
         }
 
@@ -130,7 +151,7 @@ public sealed class VhfRadioFilterTests
     [Fact]
     public void FramesTheVoiceWithClickHissAndSquelchTail()
     {
-        var heard = VhfRadioFilter.Transmission(Tone(1000), new Random(1));
+        var heard = Transmission(Tone(1000));
         var s = heard.Samples.AsSpan();
         Assert.Equal(Rate + Rate * (120 + 80 + 40) / 1000, s.Length, 3.0);
         Assert.All(heard.Samples, x => Assert.InRange(x, -1, 1));
@@ -143,11 +164,24 @@ public sealed class VhfRadioFilterTests
     }
 
     [Fact]
+    public void PartsJoinWithoutASeam()
+    {
+        var whole = Tone(1000).Samples;
+        // Uneven parts, cut in the middle of a wave.
+        var joined = Transmission(new(whole[..7001], Rate), new(whole[7001..15013], Rate), new(whole[15013..], Rate));
+        var once = Transmission(Tone(1000));
+        Assert.Equal(once.Samples.Length, joined.Samples.Length);
+        // Loudness is evened out for each part, which moves it by a fraction of a decibel. A click would be ten times this.
+        Assert.InRange(once.Samples.Zip(joined.Samples, (a, b) => Math.Abs(a - b)).Max(), 0, 0.05f);
+        Assert.Empty(VhfRadioFilter.Transmission([]));
+    }
+
+    [Fact]
     public void QuietAndLoudVoicesComeOutAlike()
     {
         var quiet = new AudioClip([.. Tone(1000).Samples.Select(x => x * 0.05f)], Rate);
-        Assert.Equal(Level(VhfRadioFilter.Transmission(Tone(1000), new Random(1)), 1000), Level(VhfRadioFilter.Transmission(quiet, new Random(1)), 1000), 0.02);
-        Assert.All(VhfRadioFilter.Transmission(new(new float[100], Rate), new Random(1)).Samples, x => Assert.True(float.IsFinite(x)));
+        Assert.Equal(Level(Transmission(Tone(1000)), 1000), Level(Transmission(quiet), 1000), 0.02);
+        Assert.All(Transmission(new AudioClip(new float[100], Rate)).Samples, x => Assert.True(float.IsFinite(x)));
     }
 }
 
@@ -218,13 +252,43 @@ public sealed class PhraseTests
     {
         const string clearance = "Lot one two three, cleared to Frankfurt, runway two niner, climb altitude five thousand feet, squawk two three four one.";
         var phrases = PiperTts.Phrases(clearance);
-        Assert.Equal("Lot one two three, cleared to Frankfurt, runway two niner,", phrases[0]);
+        // The callsign goes first by itself, so that it is on the air while the rest is made.
+        Assert.Equal(["Lot one two three,", "cleared to Frankfurt, runway two niner,"], phrases[..2]);
         Assert.Equal(clearance, string.Join(' ', phrases));
 
         var endless = string.Join(' ', Enumerable.Repeat("niner", 60));
         Assert.Equal(endless, string.Join(' ', PiperTts.Phrases(endless)));
         Assert.All(PiperTts.Phrases(endless), p => Assert.True(p.Length <= 60));
         Assert.Empty(PiperTts.Phrases(""));
+    }
+}
+
+public sealed class QueuedWaveTests
+{
+    [Fact]
+    public void PlaysPartsBackToBackWaitsForLateOnesAndEnds()
+    {
+        static AudioClip Part(params float[] samples) => new(samples, 22050);
+        var wave = new QueuedWave(22050);
+        var buffer = new byte[8];
+        short[] Heard(int bytes)
+        {
+            Array.Fill(buffer, (byte)7);
+            Assert.Equal(bytes, wave.Read(buffer, 0, buffer.Length));
+            return [.. Enumerable.Range(0, bytes / 2).Select(i => BitConverter.ToInt16(buffer, i * 2))];
+        }
+
+        const short full = short.MaxValue;
+        wave.Add(Part(1, 1, 1), 1);
+        wave.Add(Part(-1, -1), 1);
+        Assert.Equal([full, full, full, -full], Heard(8));
+        Assert.Equal([-full, 0, 0, 0], Heard(8));
+        // Nothing has been added in time, which is a pause and not the end.
+        Assert.Equal([0, 0, 0, 0], Heard(8));
+        wave.Add(Part(1), 1);
+        wave.Complete();
+        Assert.Equal([full], Heard(2));
+        Assert.Empty(Heard(0));
     }
 }
 
@@ -276,6 +340,80 @@ public sealed class RadioVoiceTests
         Assert.Contains("en_US", voice.Model);
         await _voice.StopAsync(stop.Token);
     }
+
+    [Fact]
+    public async Task StartsPlayingWhileTheRestIsStillBeingMade()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var rest = _tts.RestMayFollow = new();
+        var speaking = _voice.SpeakAsync("LOT 123, taxi via A", new(RadioStatus.OK, ControllerRole.Ground, "EPWA", PhraseologyStyle.ICAO, null), stop.Token);
+
+        _audio.Heard.Take(stop.Token);
+        Assert.False(speaking.IsCompleted);
+        Assert.Empty(_audio.Played);
+        rest.Set();
+        Assert.True(await speaking);
+        // Lead-in, two parts of a tenth of a second, and the squelch tail.
+        Assert.Equal(0.12 + 0.2 + 0.12, _audio.Played.Take(stop.Token).Duration.TotalSeconds, 0.01);
+    }
+
+    [Fact]
+    public async Task AVoiceThatBreaksDownDoesNotStopTheNextCall()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var voice = new RadioVoice(_atc, _sim.Airports, VoiceCatalog.Load(), [new BrokenTts()], _audio, new OpenAtcOptions(), NullLogger<RadioVoice>.Instance);
+        await voice.StartAsync(stop.Token);
+        var tower = new Speaker(RadioStatus.OK, ControllerRole.Tower, "EPWA", PhraseologyStyle.ICAO, null);
+        voice.Transmit("LOT 123, line up", tower);
+        voice.Transmit("[static]", tower);
+        Assert.Equal(0.6, _audio.Played.Take(stop.Token).Duration.TotalSeconds, 0.01);
+        await voice.StopAsync(stop.Token);
+    }
+
+    private sealed class BrokenTts : ITtsProvider
+    {
+        public string Name => "Broken";
+        public IReadOnlyList<string> InstalledVoices => [];
+        public IEnumerable<AudioClip>? Synthesize(string text, IEnumerable<ControllerVoice> voices) => throw new InvalidOperationException("broken");
+    }
+
+    [Fact]
+    public void AReplyHandedOverTwiceIsSpokenOnce()
+    {
+        _atc.Apply(new AtcUpdate { Controller = "Warsaw Delivery" });
+        var clock = new ManualClock();
+        var replies = new HandedOverReplies(_voice, clock);
+        var queued = 0;
+        void Speak(string text, int expected)
+        {
+            Assert.True(replies.Speak(text));
+            queued += expected;
+            Assert.Equal(queued, _voice.Waiting);
+        }
+
+        Speak("LOT 123, start-up approved.", 1);
+        Speak("LOT 123 start-up approved", 0);
+        Speak("LOT 123, contact Ground 121.905", 1);
+        // "Say again": the pilot called in between, so the same words are due once more.
+        replies.PilotCalled();
+        Speak("LOT 123, contact Ground 121.905", 1);
+        Speak("LOT 123, contact Ground 121.905", 0);
+        clock.Now += TimeSpan.FromMinutes(2);
+        Speak("LOT 123, contact Ground 121.905", 1);
+        Assert.False(replies.Speak(" "));
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Theory]
+    [InlineData(0, 2, 4)]
+    [InlineData(1, 1, 1)]
+    public void ThreadsAreConfigurable(int configured, int least, int most) =>
+        Assert.InRange(new VoiceOptions { Threads = configured }.ThreadsToUse, least, most);
 
     [Fact]
     public void ReadsOnlyTheFinalReplyOfTheAtcAgent()

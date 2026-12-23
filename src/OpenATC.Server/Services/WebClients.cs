@@ -32,10 +32,16 @@ public sealed class WeatherClient(HttpClient http, TimeProvider time)
     private static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(5);
     private readonly Dictionary<string, (DateTimeOffset At, Metar Metar)> _cache = [];
 
-    public async Task<Metar?> GetMetarAsync(string icao, CancellationToken cancellationToken)
+    /// <summary>A recent report that has already been fetched, without waiting for the network.</summary>
+    public Metar? Cached(string? icao)
     {
         lock (_cache)
-            if (_cache.TryGetValue(icao, out var hit) && time.GetUtcNow() - hit.At < CacheFor) return hit.Metar;
+            return icao is not null && _cache.TryGetValue(icao, out var hit) && time.GetUtcNow() - hit.At < CacheFor ? hit.Metar : null;
+    }
+
+    public async Task<Metar?> GetMetarAsync(string icao, CancellationToken cancellationToken)
+    {
+        if (Cached(icao) is { } known) return known;
         try
         {
             var text = await http.GetStringAsync($"https://aviationweather.gov/api/data/metar?ids={Uri.EscapeDataString(icao)}&format=json", cancellationToken);

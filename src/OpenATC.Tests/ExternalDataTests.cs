@@ -57,6 +57,31 @@ public class ExternalDataTests
     }
 
     [Fact]
+    public async Task RecentMetarIsKnownWithoutTheNetwork()
+    {
+        var web = new StubWeb("""[{"icaoId":"EPWA","altim":1011,"rawOb":"METAR EPWA 222000Z 09004KT Q1011"}]""");
+        var weather = new WeatherClient(new HttpClient(web), TimeProvider.System);
+        Assert.Null(weather.Cached("EPWA"));
+        Assert.Null(weather.Cached(null));
+        Assert.Equal(0, web.Requests);
+
+        var metar = await weather.GetMetarAsync("EPWA", default);
+        Assert.Equal(metar, weather.Cached("EPWA"));
+        await weather.GetMetarAsync("EPWA", default);
+        Assert.Equal(1, web.Requests);
+    }
+
+    private sealed class StubWeb(string body) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests++;
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(body) });
+        }
+    }
+
+    [Fact]
     public void BundledCentersAreUsable()
     {
         var centers = EnrouteCenters.Load();

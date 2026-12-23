@@ -22,6 +22,13 @@ public static class TrafficPicture
             });
     }
 
+    /// <summary>The nearest aircraft that is going somewhere. In the air, those on the ground do not matter.</summary>
+    public static TrafficTarget? Closest(IEnumerable<TrafficAircraft> traffic, AircraftTelemetry pilot, double withinNm) => traffic
+        .Where(t => t.IsMoving && (pilot.OnGround || !t.OnGround))
+        .Select(t => Relate(t, pilot))
+        .Where(t => t.DistanceNm <= withinNm)
+        .MinBy(t => t.DistanceNm);
+
     public static string Describe(TrafficTarget t)
     {
         var level = t.Aircraft.OnGround ? "on the ground"

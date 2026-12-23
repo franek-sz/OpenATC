@@ -17,9 +17,7 @@ $source = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models'
 $voices = @{
     GB = @(, @('vits-piper-en_GB-vctk-medium', 'abafd35bdab0a72a3c6b947228ae3cccdf3624db83313c77d1abb5cbc75e1f64'))
     US = @(, @('vits-piper-en_US-libritts_r-medium', '10dc268f3e371696d721486123e2705a9fc1faa113491979fde4d88dba1f1b1c'))
-    PL = @(
-        @('vits-piper-pl_PL-gosia-medium', '75bd34dcbdc4dd98d763954756b4b34b4208100497c836381542e4d73dcefa9c'),
-        @('vits-piper-pl_PL-darkman-medium', '444727aa46eb6db645a2bc88fe73868e4bd7596b7f56ca39fad5ef53c41210d4'))
+    PL = @(, @('vits-piper-pl_PL-darkman-medium', '444727aa46eb6db645a2bc88fe73868e4bd7596b7f56ca39fad5ef53c41210d4'))
     DE = @(, @('vits-piper-de_DE-thorsten-medium', '50487d9c95fdf2191f31d2588569381063ba1591dcd4c7d4bdd30f12b2191714'))
 }
 
