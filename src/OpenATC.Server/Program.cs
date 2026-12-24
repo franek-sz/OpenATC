@@ -1,5 +1,6 @@
 using ModelContextProtocol.Server;
 using OpenATC.Server;
+using OpenATC.Server.Radio;
 using OpenATC.Server.Services;
 using OpenATC.Server.SimConnect;
 using OpenATC.Server.Tools;
@@ -12,11 +13,12 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     ContentRootPath = AppContext.BaseDirectory,
 });
 
-if (FindConfigFile() is { } configFile) builder.Configuration.AddJsonFile(configFile, optional: false);
+if (Repository.Find(Path.Combine("config", "openatc.json")) is { } configFile) builder.Configuration.AddJsonFile(configFile, optional: false);
 // Environment and command line stay stronger than the config file.
 builder.Configuration.AddEnvironmentVariables().AddCommandLine(args);
 
 var options = builder.Configuration.GetSection(OpenAtcOptions.Section).Get<OpenAtcOptions>() ?? new OpenAtcOptions();
+options.Brain.Api.ExtraBody = ApiOptions.ToJson(builder.Configuration.GetSection($"{OpenAtcOptions.Section}:Brain:Api:ExtraBody")) as System.Text.Json.Nodes.JsonObject;
 builder.WebHost.UseUrls(options.Url);
 
 builder.Services.AddSingleton(options);
@@ -34,7 +36,13 @@ builder.Services.AddHttpClient(nameof(OpenATC), http =>
 });
 builder.Services.AddSingleton(s => new SimBriefClient(s.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OpenATC))));
 builder.Services.AddSingleton(s => new WeatherClient(s.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OpenATC)), TimeProvider.System));
-var mcp = builder.Services.AddMcpServer().WithHttpTransport().WithTools<AtcTools>().WithTools<LookupTools>();
+builder.Services.AddSingleton<AtcPrompts>();
+builder.Services.AddSingleton<RadioSession>();
+builder.Services.AddHostedService(s => s.GetRequiredService<RadioSession>());
+builder.Services.AddSingleton<RadioReport>();
+// The time limit of a reply is the radio's to set.
+builder.Services.AddHttpClient(nameof(OpenAiCompatibleBrain), http => http.Timeout = Timeout.InfiniteTimeSpan);
+var mcp = builder.Services.AddMcpServer().WithHttpTransport(o => o.ConfigureSessionOptions = RadioTools.Configure).WithTools<AtcTools>().WithTools<LookupTools>();
 
 if (options.Voice.Enabled)
 {
@@ -44,7 +52,7 @@ if (options.Voice.Enabled)
     builder.Services.AddSingleton<IAudioOutput, WindowsAudioOutput>();
     builder.Services.AddSingleton<RadioVoice>();
     builder.Services.AddHostedService(s => s.GetRequiredService<RadioVoice>());
-    if (!string.IsNullOrWhiteSpace(options.OpenCodeUrl))
+    if (options.ListensToOpenCode)
     {
         builder.Services.AddHostedService<OpenCodeListener>();
     }
@@ -57,7 +65,7 @@ if (options.Voice.Enabled)
     }
 }
 
-if (!options.Voice.Enabled || !string.IsNullOrWhiteSpace(options.OpenCodeUrl))
+if (!options.Voice.Enabled || options.ListensToOpenCode)
     builder.Services.PostConfigure<McpServerOptions>(VoiceTools.HideSay);
 
 if (options.Mode == SimMode.Mock)
@@ -75,6 +83,8 @@ else
 var app = builder.Build();
 
 app.MapMcp("/mcp");
+app.MapMcp(RadioTools.Path);
+app.MapRadio();
 app.MapGet("/status", (ISimConnectClient sim) => sim.Status);
 if (options.Voice.Enabled) app.MapVoice();
 if (options.Mode == SimMode.Mock)
@@ -83,18 +93,7 @@ if (options.Mode == SimMode.Mock)
     app.MapPost("/mock/traffic", (List<TrafficAircraft> traffic, MockSimConnectClient mock) => mock.Traffic = traffic);
 }
 
-app.Logger.LogInformation("OpenATC ({Mode}) serving MCP at {Url}/mcp", options.Mode, options.Url);
+app.Logger.LogInformation("OpenATC ({Mode}) serving the radio at {Url} and MCP at {Url}/mcp", options.Mode, options.Url, options.Url);
 app.Run();
-
-static string? FindConfigFile()
-{
-    foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
-        for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
-        {
-            var candidate = Path.Combine(dir.FullName, "config", "openatc.json");
-            if (File.Exists(candidate)) return candidate;
-        }
-    return null;
-}
 
 public partial class Program;

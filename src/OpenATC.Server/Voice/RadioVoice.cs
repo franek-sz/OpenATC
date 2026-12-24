@@ -18,13 +18,50 @@ public sealed class RadioVoice(
     private readonly Channel<(string? Text, Speaker Speaker)> _queue =
         Channel.CreateBounded<(string?, Speaker)>(new BoundedChannelOptions(6) { FullMode = BoundedChannelFullMode.DropOldest });
 
+    private readonly Lock _lock = new();
+    private CancellationTokenSource _silence = new();
+    private volatile bool _playing;
+    private volatile bool _muted;
+
     internal int Waiting => _queue.Reader.Count;
+
+    /// <summary>Whether a controller is on the air or about to be.</summary>
+    public bool Speaking => _playing || _queue.Reader.Count > 0;
+
+    /// <summary>Muting also cuts off what is being said.</summary>
+    public bool Muted
+    {
+        get => _muted;
+        set
+        {
+            _muted = value;
+            if (value) Silence();
+        }
+    }
+
+    /// <summary>Drops the current transmission and those waiting behind it.</summary>
+    public void Silence()
+    {
+        while (_queue.Reader.TryRead(out _)) { }
+        lock (_lock)
+        {
+            _silence.Cancel();
+            _silence = new();
+        }
+    }
 
     public Speaker CurrentSpeaker()
     {
-        var (state, gate, telemetry, _) = atc.Snapshot();
+        var snapshot = atc.Snapshot();
         // After a handoff the state already names the next controller, but the one still tuned is talking.
-        var station = gate.Status == RadioStatus.WRONG_PREVIOUS ? state.PreviousController : state.Controller;
+        var station = snapshot.Gate.Status == RadioStatus.WRONG_PREVIOUS ? snapshot.State.PreviousController : snapshot.State.Controller;
+        return SpeakerFor(station, snapshot);
+    }
+
+    /// <param name="station">Who is talking, if known.</param>
+    public Speaker SpeakerFor(ControllerStation? station, AtcSnapshot snapshot)
+    {
+        var (state, gate, telemetry, _) = snapshot;
         var role = station?.Role ?? gate.Radio?.StationType.ToUpperInvariant() switch
         {
             "CLR" => ControllerRole.Delivery,
@@ -46,7 +83,7 @@ public sealed class RadioVoice(
     public bool Transmit(string text, Speaker speaker)
     {
         // Without a simulator the chat shows a plain notice, which is not a radio call.
-        if (string.IsNullOrWhiteSpace(text) || speaker.Status == RadioStatus.SIM_DISCONNECTED) return false;
+        if (Muted || string.IsNullOrWhiteSpace(text) || speaker.Status == RadioStatus.SIM_DISCONNECTED) return false;
         var unanswered = speaker.Status == RadioStatus.NO_RESPONSE || text.TrimStart().StartsWith("[static", StringComparison.OrdinalIgnoreCase);
         return _queue.Writer.TryWrite((unanswered ? null : text, speaker));
     }
@@ -113,7 +150,26 @@ public sealed class RadioVoice(
             logger.LogError(e, "The ATC voice could not be prepared");
         }
 
-        await foreach (var (text, speaker) in _queue.Reader.ReadAllAsync(stoppingToken))
-            await SpeakAsync(text, speaker, stoppingToken);
+        while (await _queue.Reader.WaitToReadAsync(stoppingToken))
+        {
+            // Set before the call leaves the queue, so that there is no moment in between that looks silent.
+            _playing = true;
+            try
+            {
+                CancellationToken silence;
+                lock (_lock) silence = _silence.Token;
+                if (!_queue.Reader.TryRead(out var call)) continue;
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, silence);
+                await SpeakAsync(call.Text, call.Speaker, stop.Token);
+            }
+            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+            {
+                // Cut off by Silence.
+            }
+            finally
+            {
+                _playing = false;
+            }
+        }
     }
 }

@@ -15,6 +15,45 @@
     // If you miss a handoff, the old controller reminds you once after this many seconds. 0 turns it off.
     "MissedHandoffReminderSeconds": 120,
 
+    // Which AI answers in the Radio Web UI (start-radio.bat). Other chat clients bring their own and ignore this.
+    "Brain": {
+      // "Auto" takes the first one that is set up, in this order:
+      // "Api" (needs a model and usually a key), "Claude", "Codex", "OpenCode", "Agy" (need the program, signed in).
+      "Type": "Auto",
+
+      // How long one reply may take before ATC gives up on it.
+      "TimeoutSeconds": 60,
+
+      // Any service with an OpenAI-compatible chat completions API. The fastest option.
+      "Api": {
+        // DeepSeek https://api.deepseek.com, OpenRouter https://openrouter.ai/api/v1, OpenAI https://api.openai.com/v1,
+        // Gemini https://generativelanguage.googleapis.com/v1beta/openai, LM Studio http://127.0.0.1:1234/v1, Ollama http://127.0.0.1:11434/v1
+        "BaseUrl": "https://api.deepseek.com",
+
+        // For example "deepseek-flash". Must support tool calling.
+        "Model": "",
+
+        // The key itself, or the name of an environment variable that holds it. Local models need none.
+        // This file stays on your computer: git ignores config/openatc.json. Never put a key in openatc.example.json.
+        "ApiKey": "",
+        "ApiKeyVariable": "",
+
+        // "low", "medium", ... if the model has levels. Lower is faster.
+        "ReasoningEffort": "",
+
+        // Anything else to put in the request. This turns DeepSeek's thinking off, which saves seconds:
+        // "ExtraBody": { "thinking": { "type": "disabled" } }
+      },
+
+      // "provider/model" or "provider/model#variant". Empty uses the model set in OpenCode.
+      "OpenCode": { "Model": "" },
+
+      // Empty values mean the program's own default. "Command" is only needed if the program is not on PATH.
+      "Claude": { "Model": "sonnet", "Effort": "low", "Command": "" },
+      "Codex": { "Model": "", "Effort": "low", "Command": "" },
+      "Agy": { "Model": "gemini-4-hydrogen-low", "Effort": "low", "Command": "" }
+    },
+
     // How far off the dialed frequency may be and still count as tuned.
     "FrequencyToleranceKhz": 5,
 

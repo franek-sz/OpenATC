@@ -258,26 +258,51 @@ Add realistic ATC voice output with a VHF radio filter while keeping existing ~$
   - Distinct voice/pitch per controller position and regional accents by airport ICAO prefix.
 - **Subscription-Friendly Harness Integration:**
   - **OpenCode SSE listener (`OpenCodeListener`):** Automatically speaks finished assistant replies from `opencode serve` (zero extra tokens).
-  - **Universal MCP hook (`speak_transmission`):** Automatically exposed in standalone mode for OpenBot / Claude Code / Codex / Gemini CLI.
+  - **Universal MCP hook (`speak_transmission`):** Automatically exposed in standalone mode for OpenBot / Claude Code / Codex / Antigravity CLI (`agy`).
 
-### Phase 8 — Response Latency & Roundtrip Optimization *(Implemented — Awaiting Live Test)*
-Cut typical ATC response latency from 10–45 s (5–6 sequential MCP turns) down to **~2–6 s (2–3 turns)** across all harnesses, and minimize time-to-first-audio without sacrificing accuracy.
+### Phase 8 — Response Latency & Roundtrip Optimization *(Done & Live-Verified)*
+Cut typical ATC response latency from 10–45 s (5–6 sequential MCP turns) down to **~2–6 s (2–3 turns)** across all harnesses (verified: Mayday benchmark dropped 40% from `18 steps · 45s` to `13 steps · 27s` on Gemini Helium), and minimize time-to-first-audio without sacrificing accuracy.
 
 - **1. Bundle Voice Into `update_atc_state` (`say` parameter):**
-  - Add an optional `say` parameter to `update_atc_state` so standalone MCP harnesses (OpenBot, Claude Code, Codex, Gemini CLI) record clearances/handoffs **and** trigger local VHF voice playback in a single tool call—eliminating the extra trailing `speak_transmission` roundtrip.
-  - Keep `speak_transmission` for no-state-change replies (e.g., pure readback acknowledgements or static), and deduplicate consecutive identical transmissions so a model calling both never double-speaks.
-  - Update `VoiceTools.Instructions` and `prompts/AGENTS.md` to prefer `update_atc_state(..., say=...)` whenever state changes.
-- **2. Richer `get_atc_context` Snapshot (Cut Routine Lookup Roundtrips):**
-  - Include compact airport `runways` (name, magnetic heading, length) directly inside `get_atc_context` when the relevant airport is cached—eliminating routine `get_airport_info` calls (including during emergency returns).
-  - Include compact `active_runway_status` (for `state.Runway` when on ground / within terminal airspace) and closest moving traffic advisory directly inside `get_atc_context`—eliminating extra `check_runway_clear` / `get_nearby_traffic` roundtrips on routine calls while keeping dedicated tools for *other* requested runways (e.g., `05L`) or full traffic scans.
-  - Include cached METAR (`metar`) in `get_atc_context` when already present in the 5-minute weather cache (zero network wait).
+  - Added optional `say` parameter to `update_atc_state` so standalone MCP harnesses record clearances/handoffs and trigger local VHF voice playback in a single tool call, with deduplication (`HandedOverReplies`) so calling both never double-speaks.
+- **2. Richer `get_atc_context` Snapshot:**
+  - Embedded airport `runways`, active-runway traffic status, closest moving traffic, and cached METAR directly into `get_atc_context` to eliminate routine lookup roundtrips.
 - **3. Phrase-Streaming Local TTS (`PiperTts` + `RadioVoice`):**
-  - Play the first synthesized phrase immediately (with PTT key-up click) while synthesizing subsequent phrases in parallel/pipelined order, appending the squelch tail on the final phrase—dropping time-to-first-word on multi-sentence clearances/emergencies from ~1 s to ~150–250 ms.
-  - Expose configurable `Voice.Threads` (default `2`–`4`) in `config/openatc.json` so users can tune CPU synthesis speed vs. MSFS headroom.
+  - Plays the first synthesized phrase immediately (with PTT key-up click) while synthesizing subsequent phrases in parallel, with configurable `Voice.Threads`.
 - **4. Parallel Tool-Calling Prompt Hygiene:**
-  - Instruct models in `prompts/AGENTS.md` to batch independent lookups in parallel (e.g., `get_taxi_route` + `check_runway_clear` in one turn) instead of calling tools sequentially.
-  - Document low-latency thinking/model settings for OpenCode and OpenBot in `README.md`.
-- **Done when:** Routine clearance, taxi, takeoff, and emergency responses complete in **2–3 LLM turns** (≤ 6 s on fast/low-thinking models), voice begins playing immediately on `update_atc_state(..., say=...)` with no double-speaking, and all unit + MCP integration tests pass.
+  - Updated `prompts/AGENTS.md` and `README.md` with parallel tool-calling guidance and low-latency reasoning settings.
+
+### Phase 9 — Built-In Radio Web UI & Universal Proactive ATC *(Implemented — Awaiting Live Test)*
+Bring full proactive ATC (with **100% hidden `[ATC_EVENT]` triggers**), automatic VHF voice, and low-latency replies outside OpenCode via a dedicated Radio Web UI served directly by `OpenATC.Server` at `http://127.0.0.1:5210/` — while keeping `/mcp` working unchanged for external harnesses.
+
+- **1. Pluggable AI Brain Layer (`IAtcBrain`):**
+  - Abstracts how a pilot message or proactive `[ATC_EVENT]` becomes an ATC reply, configured under `OpenAtc:Brain` in `config/openatc.json` (no secrets committed):
+    - **`OpenAiCompatibleBrain` (Direct API — fastest, ~1–3 s):** Connects to any OpenAI-compatible tool-calling endpoint (DeepSeek, OpenRouter, OpenAI, Gemini OpenAI-compat, local Ollama/LM Studio) using an in-process C# tool loop (zero MCP/HTTP roundtrip overhead) and **pre-injects** live `get_atc_context` on every turn so most calls finish in 1–2 turns.
+    - **`OpenCodeBrain` (Uses existing OpenCode / OpenCode Go $20 sub):** Talks to local `opencode serve` over HTTP + SSE while keeping synthetic triggers hidden in the Radio UI.
+    - **`CliBrain` (Uses existing $20 CLI subs — Claude Code / Codex / Antigravity CLI `agy`):** Runs headless/resumed single-turn CLI calls (`claude -p --resume`, `codex exec resume`, `agy -p --resume`) with OpenATC's `/radio/mcp` attached so users can keep their existing subscription with full proactive ATC.
+- **2. Universal Proactive Orchestrator (`RadioSession` + `WatcherService`):**
+  - Decouples `WatcherService` from OpenCode: whenever `EventWatcher` fires a milestone (hold-short, lineup, airborne Departure handoff, step-climb, Center boundary, TOD descent, Approach/Tower handoffs, landing, vacate, traffic alert, missed handoff), it routes straight into `RadioSession` (serialized with pilot transmissions so controller and pilot turns never collide).
+  - **100% hidden triggers:** `[ATC_EVENT]` prompts run under the hood and are **never shown** in the Radio Web UI — only the controller's finished radio call appears (and plays immediately via `RadioVoice.Transmit`, with zero extra `speak_transmission` tool calls).
+- **3. Built-In Radio Web UI (`http://127.0.0.1:5210/` + SSE `/radio/stream`):**
+  - Served directly from `OpenATC.Server` (`wwwroot/` — lightweight vanilla HTML/CSS/JS, zero Node/npm build step; works cleanly on a second monitor or tablet).
+  - **Live Flight & Radio Top Bar (1 Hz SSE):**
+    - Sim status badge (`Live MSFS 2024` / `Mock` / `Disconnected`).
+    - Live **COM1 & COM2** active/standby frequencies + TX indicator, color-coded against the active controller (`OK` green, `WRONG_PREVIOUS` amber, `NO_RESPONSE` red/muted).
+    - Active controller & expected frequency, flight phase, airport ICAO + `current_stand`, live QNH/altimeter, assigned vs. live squawk & transponder mode, and wake category.
+    - One-click controls: **Load/Refresh SimBrief**, **New Flight**, **Voice Mute / Volume**, and **Test Voice**.
+  - **Clean Radio Transcript & Pilot Input:**
+    - Displays only pilot calls, ATC replies (with `[freq · station]` badge & timestamp), and `[static]` indicators — zero tool dumps, zero `[ATC_EVENT]` clutter.
+    - Optional collapsible **Airport & Traffic Panel** (in-sim frequencies list for quick COM tuning, SimBrief route/SID/STAR/TOD summary, and nearby FSLTL traffic table).
+  - **Localhost-Only API Endpoints:**
+    - `GET /` — Radio Web UI
+    - `GET /radio/stream` — SSE stream for live top-bar telemetry, incoming messages, and controller-speaking/thinking status
+    - `POST /radio/transmit` — Send a pilot radio call
+    - `POST /radio/simbrief` — Load or refresh SimBrief OFP
+    - `POST /radio/reset` — Reset ATC state & session for a new flight
+- **4. Launcher & Backward Compatibility:**
+  - Add a one-click launcher (`start-radio.bat` and `scripts/start-openatc.ps1 -Web`) that starts `OpenATC.Server` and opens `http://127.0.0.1:5210/` in the browser.
+  - Keep `/mcp` fully functional alongside the Web UI so OpenCode, OpenBot, Claude Code, Codex, and Antigravity CLI (`agy`) continue working without breaking changes.
+- **Done when:** You can launch OpenATC in browser Radio UI mode (Live MSFS 2024 or Mock), fly with your chosen brain (`Direct API`, `OpenCode`, or `Claude/Codex/Agy CLI`), receive proactive ATC handoffs/climbs/TOD/traffic calls with **zero `[ATC_EVENT]` messages shown in chat**, hear every transmission automatically through Piper + VHF, and all unit + HTTP/SSE integration tests pass.
 
 ---
 

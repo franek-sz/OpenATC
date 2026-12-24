@@ -1,6 +1,12 @@
 <#
 .SYNOPSIS
   Starts OpenATC and a private OpenCode server, opens the ATC chat, and stops both when you leave the chat.
+.PARAMETER Web
+  Open the Radio Web UI in the browser instead of the OpenCode chat. Any AI set up in config/openatc.json can answer there.
+.PARAMETER Brain
+  With -Web: which AI answers, instead of the one in config/openatc.json: Api, Claude, Codex, OpenCode or Agy.
+.PARAMETER NoBrowser
+  With -Web: do not open the browser.
 .PARAMETER Mock
   Use a simulated parked aircraft instead of MSFS 2024.
 .PARAMETER TestVoice
@@ -8,7 +14,10 @@
 .PARAMETER Airport
   With -TestVoice: whose controllers to hear, e.g. KJFK. Decides the accent and phraseology.
 #>
-param([switch]$Mock, [switch]$TestVoice, [string]$Airport = 'EPWA')
+param(
+    [switch]$Mock, [switch]$TestVoice, [string]$Airport = 'EPWA',
+    [switch]$Web, [ValidateSet('', 'Auto', 'Api', 'Claude', 'Codex', 'OpenCode', 'Agy')][string]$Brain = '', [switch]$NoBrowser
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -32,6 +41,34 @@ function Stop-Tree($Process) {
     if ($Process -and -not $Process.HasExited) { taskkill /PID $Process.Id /T /F | Out-Null }
 }
 
+function Start-OpenCode {
+    $script:openCode = Start-Process cmd.exe -ArgumentList '/c opencode serve --hostname 127.0.0.1 --port 5211' `
+        -WorkingDirectory $chat -WindowStyle Hidden -RedirectStandardOutput $openCodeLog -PassThru
+    Wait-Service 'OpenCode' "$openCodeUrl/api/session?limit=1" $script:openCode $openCodeLog $auth | Out-Null
+}
+
+function Start-Radio {
+    # In this window, so that closing it stops everything and the log is there to read.
+    $script:server = Start-Process (Join-Path $project 'bin\Release\net9.0\OpenATC.Server.exe') -ArgumentList $serverArgs `
+        -WorkingDirectory $root -NoNewWindow -PassThru
+    Wait-Service 'OpenATC' "$url/status" $script:server 'the messages above' | Out-Null
+    $state = Invoke-RestMethod "$url/radio/state"
+    if ($state.brain -like 'OpenCode*') {
+        # The radio speaks the replies itself, so OpenCode gets the tools made for it instead of those in opencode.jsonc.
+        $env:OPENCODE_CONFIG_CONTENT = @{ mcp = @{ servers = @{ openatc = @{
+            type = 'remote'; url = "$url/radio/mcp"; oauth = $false; codemode = $false } } } } | ConvertTo-Json -Depth 5 -Compress
+        Start-OpenCode
+    }
+    Write-Host ''
+    Write-Host "OpenATC Radio: $url"
+    if ($state.problem) { Write-Host $state.problem -ForegroundColor Yellow } else { Write-Host "ATC is answered by $($state.brain)." }
+    Write-Host 'Close this window or press Ctrl+C to stop.'
+    Write-Host ''
+    if (-not $NoBrowser) { Start-Process $url }
+    # In short steps: a wait without a limit would not notice Ctrl+C.
+    while (-not $script:server.WaitForExit(500)) { }
+}
+
 function Test-Voice {
     $voice = Invoke-RestMethod "$url/voice"
     Write-Host "Sound devices: $($voice.devices -join '; ')"
@@ -51,7 +88,7 @@ function Test-Voice {
     }
 }
 
-if (-not $TestVoice -and -not (Get-Command opencode -ErrorAction SilentlyContinue)) { throw 'OpenCode is not installed or not on PATH.' }
+if (-not $TestVoice -and -not $Web -and -not (Get-Command opencode -ErrorAction SilentlyContinue)) { throw 'OpenCode is not installed or not on PATH.' }
 foreach ($port in 5210, 5211) {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
         throw "Port $port is in use. Is OpenATC already running?"
@@ -63,6 +100,8 @@ if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 
 # Only programs started from here know the password of this OpenCode server.
 $previousPassword = $env:OPENCODE_PASSWORD
+$previousConfig = $env:OPENCODE_CONFIG_CONTENT
+$server = $openCode = $null
 $env:OPENCODE_PASSWORD = [guid]::NewGuid().ToString('N')
 $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$env:OPENCODE_PASSWORD")) }
 
@@ -71,14 +110,18 @@ try {
     if ($TestVoice) { $serverArgs += '--OpenAtc:Voice:Enabled=true' }
     else { $serverArgs += "--OpenAtc:OpenCodeUrl=$openCodeUrl", "`"--OpenAtc:OpenCodeDirectory=$chat`"" }
     if ($Mock -or $TestVoice) { $serverArgs += '--OpenAtc:Mode=Mock' }
+    if ($Web -and -not $TestVoice) {
+        $serverArgs += '--OpenAtc:Web=true'
+        if ($Brain) { $serverArgs += "--OpenAtc:Brain:Type=$Brain" }
+        Start-Radio
+        return
+    }
     $server = Start-Process (Join-Path $project 'bin\Release\net9.0\OpenATC.Server.exe') -ArgumentList $serverArgs `
         -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $log -PassThru
     $status = Wait-Service 'OpenATC' "$url/status" $server $log
     if ($TestVoice) { Test-Voice; return }
 
-    $openCode = Start-Process cmd.exe -ArgumentList '/c opencode serve --hostname 127.0.0.1 --port 5211' `
-        -WorkingDirectory $chat -WindowStyle Hidden -RedirectStandardOutput $openCodeLog -PassThru
-    Wait-Service 'OpenCode' "$openCodeUrl/api/session?limit=1" $openCode $openCodeLog $auth | Out-Null
+    Start-OpenCode
 
     Write-Host "OpenATC is running ($($status.mode)): $($status.detail)"
     Write-Host "Service log: $log"
@@ -89,4 +132,5 @@ finally {
     Stop-Tree $openCode
     Stop-Tree $server
     $env:OPENCODE_PASSWORD = $previousPassword
+    $env:OPENCODE_CONFIG_CONTENT = $previousConfig
 }

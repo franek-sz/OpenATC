@@ -19,6 +19,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Next to the program, where it looks for them however it is started. -->
+    <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\data\*.json" LinkBase="data" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

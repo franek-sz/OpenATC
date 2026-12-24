@@ -1,3 +1,4 @@
+using OpenATC.Server.Radio;
 using OpenATC.Server.Services;
 using OpenATC.Server.Voice;
 
@@ -23,7 +24,15 @@ public sealed class OpenAtcOptions
     /// <summary>SimBrief username whose latest flight plan is loaded. Can also be given in the chat.</summary>
     public string? SimBriefUsername { get; set; }
 
-    /// <summary>OpenCode server that receives ATC-initiated calls. Set by the launcher; empty turns them off.</summary>
+    /// <summary>
+    /// The pilot flies with the Radio Web UI, so this service answers calls and speaks first by itself.
+    /// Set by start-radio.bat; off leaves that to the chat client on /mcp.
+    /// </summary>
+    public bool Web { get; set; }
+
+    public BrainOptions Brain { get; set; } = new();
+
+    /// <summary>The OpenCode server that hears ATC-initiated calls, or answers for the Radio Web UI. Set by the launcher.</summary>
     public string? OpenCodeUrl { get; set; }
 
     /// <summary>Folder the ATC chat runs in, used to find the pilot's session.</summary>
@@ -34,6 +43,9 @@ public sealed class OpenAtcOptions
 
     /// <summary>Phraseology used until ATC knows which airport the flight is at.</summary>
     public PhraseologyStyle DefaultRegion { get; set; } = PhraseologyStyle.ICAO;
+
+    /// <summary>The pilot chats in OpenCode itself, so its replies are listened to.</summary>
+    public bool ListensToOpenCode => !Web && !string.IsNullOrWhiteSpace(OpenCodeUrl);
 
     public VoiceOptions Voice { get; set; } = new();
 }

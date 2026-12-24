@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenATC Radio</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="radio.css">
+</head>
+<body>
+<header class="bar">
+  <div class="radios" id="radios" aria-label="Cockpit radios"></div>
+  <div class="contact">
+    <span class="contact-name" id="controller">No controller yet</span>
+    <span class="contact-hint" id="hint"></span>
+  </div>
+  <dl class="facts" id="facts"></dl>
+  <div class="sim" id="sim" role="status"><span class="lamp"></span><span id="sim-text">Connecting</span></div>
+</header>
+
+<div class="tools" role="toolbar" aria-label="Flight and voice">
+  <button type="button" id="simbrief">Load SimBrief</button>
+  <button type="button" id="new-flight">New flight</button>
+  <span class="gap"></span>
+  <span class="voice" id="voice">
+    <button type="button" id="mute" aria-pressed="false">Mute</button>
+    <label>Volume <input type="range" id="volume" min="0" max="100" step="5"></label>
+    <button type="button" id="test-voice">Test voice</button>
+  </span>
+  <button type="button" id="toggle-panel" aria-expanded="true" aria-controls="panel">Hide airport &amp; traffic</button>
+</div>
+
+<p class="problem" id="problem" role="alert" hidden></p>
+
+<div class="body">
+  <main>
+    <ol class="log" id="log" aria-live="polite" aria-label="Radio transcript"></ol>
+    <div class="activity" id="activity" role="status"></div>
+    <form class="ptt" id="ptt">
+      <label class="ptt-radio" for="call" id="ptt-radio">COM1</label>
+      <input id="call" type="text" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="Warsaw Delivery, LOT 123, stand 1, request IFR clearance to Frankfurt" autofocus>
+      <button type="submit" id="send">Transmit</button>
+    </form>
+  </main>
+  <aside class="panel" id="panel" aria-label="Airport and traffic">
+    <section><h2 id="frequencies-title">Frequencies</h2><div id="frequencies"></div></section>
+    <section><h2>Flight plan</h2><div id="plan"></div></section>
+    <section><h2>Moving traffic</h2><div id="traffic"></div></section>
+  </aside>
+</div>
+
+<dialog id="simbrief-dialog">
+  <form method="dialog">
+    <h2>Load SimBrief plan</h2>
+    <label for="username">SimBrief username</label>
+    <input id="username" type="text" autocomplete="off" spellcheck="false" required>
+    <p>To skip this step, set SimBriefUsername in config/openatc.json.</p>
+    <div class="buttons"><button type="submit" value="cancel" formnovalidate>Cancel</button><button type="submit" value="load" class="primary">Load plan</button></div>
+  </form>
+</dialog>
+<dialog id="reset-dialog">
+  <form method="dialog">
+    <h2>Start a new flight?</h2>
+    <p>ATC forgets every clearance, the flight plan and this transcript.</p>
+    <div class="buttons"><button type="submit" value="cancel">Keep flying</button><button type="submit" value="reset" class="primary">Start new flight</button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="radio.js"></script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 
 **AI-powered Air Traffic Control for Microsoft Flight Simulator 2024**, exposed as a local **MCP (Model Context Protocol)** server with live SimConnect telemetry, cockpit COM frequency gating, FSLTL traffic awareness, real in-sim taxiway routing, SimBrief integration, and free local VHF-filtered voice synthesis.
 
-Bring your own AI subscription and model — OpenATC connects to **OpenCode**, **OpenBot**, **Claude Code**, **Codex CLI**, **Gemini CLI**, **Cursor**, or any Streamable HTTP MCP client.
+Fly with the built-in **Radio Web UI** in your browser, answered by the AI you already have, or bring your own chat client — OpenATC connects to **OpenCode**, **OpenBot**, **Claude Code**, **Codex CLI**, **Antigravity CLI (`agy`)**, **Cursor**, or any Streamable HTTP MCP client.
 
 ---
 
@@ -19,7 +19,8 @@ Bring your own AI subscription and model — OpenATC connects to **OpenCode**, *
 - **FSLTL & AI Traffic Awareness:** Scans live AI aircraft within 50 NM for clock-position traffic advisories, occupied stands, and runway/short-final/crossing-runway conflict checks. Pilot runway requests (e.g., scenic departure on `05L`) are approved whenever clear and sequenced realistically when traffic is on final.
 - **SimBrief Flight Plans & Live Weather:** Fetches your latest SimBrief OFP (callsign, aircraft type, `Super`/`Heavy` wake category, origin/destination, SID/STAR, route, cruise FL, planned runways, and Top of Descent) and pulls real-world METARs from `aviationweather.gov` compared against live sim QNH.
 - **Auto-Switching ICAO & FAA Phraseology:** Switches phraseology, altimeter units (`hPa` vs `inHg`), transition altitudes, and `Heavy`/`Super` callsign rules automatically by airport region — all customizable in plain Markdown under `prompts/`.
-- **Proactive ATC *(with OpenCode)*:** Background event watcher detects holding short, airborne handoffs, step-climbs, Center boundaries, Top of Descent, Approach/Tower handoffs, runway vacate, traffic conflicts, and missed handoffs without polling the LLM.
+- **Radio Web UI:** A radio panel at `http://127.0.0.1:5210/` with your live COM radios, the active controller, a clean transcript, airport frequencies, your flight plan and nearby traffic. Works with an API key, Claude Code, Codex CLI, OpenCode or Antigravity CLI (`agy`).
+- **Proactive ATC *(with the Radio Web UI or OpenCode)*:** Background event watcher detects holding short, airborne handoffs, step-climbs, Center boundaries, Top of Descent, Approach/Tower handoffs, runway vacate, traffic conflicts, and missed handoffs without polling the LLM.
 - **Free Local VHF Radio Voice (TTS):** Runs CPU-only **Piper** neural voices (`sherpa-onnx`, with Windows SAPI fallback) through an aviation speech normalizer and a VHF AM radio DSP chain (300 Hz–3 kHz bandpass, compression, subtle static floor, PTT click & squelch tail). Different voice per controller position and optional regional accents (US, GB, PL, DE) — **$0/month extra**, **0 MB GPU VRAM**.
 
 ---
@@ -55,12 +56,13 @@ MSFS 2024 + FSLTL (SimConnect)          SimBrief OFP + aviationweather.gov
               OpenATC.Server (.NET 9 / C# — port 5210)
               • Live telemetry, COM1/2 gate & FSLTL radar
               • SimConnect Facility API → A* taxi router & gate allocator
-              • Proactive Event Watcher (OpenCode)
+              • Radio Web UI (/) with its own AI connection
+              • Proactive Event Watcher (Radio Web UI, OpenCode)
               • Local Piper/SAPI TTS + NAudio VHF radio filter → Headset
                                  │
                    Streamable HTTP MCP (/mcp)
                                  ▼
-         OpenCode | OpenBot | Claude Code | Codex | Gemini CLI | etc.
+         OpenCode | OpenBot | Claude Code | Codex | Antigravity (agy) | etc.
               + prompts/ (AGENTS.md, atc-core.md, ICAO/FAA .md)
 ```
 
@@ -72,7 +74,7 @@ MSFS 2024 + FSLTL (SimConnect)          SimBrief OFP + aviationweather.gov
 - **MSFS 2024 SDK** (`SimConnect.dll`, 64-bit) — inside MSFS 2024, enable **Developer Mode**, then click **Help > SDK Installer** (just SDK Core is needed; you can turn Developer Mode back off afterward).
   - OpenATC auto-detects `SimConnect.dll` via `MSFS2024_SDK` or `C:\MSFS 2024 SDK` (or set `SimConnectDllPath` in `config/openatc.json`).
   - *The SDK is not needed to build or to run Mock mode.*
-- **An MCP-capable AI harness** (see below).
+- **An AI to answer:** an API key, or one of the programs below, installed and signed in.
 
 ---
 
@@ -82,11 +84,12 @@ OpenATC is a standard **Streamable HTTP MCP server** (`http://127.0.0.1:5210/mcp
 
 | Harness | Mode | Proactive ATC | Local VHF Voice | How to Launch |
 |---|---|---|---|---|
+| **Radio Web UI** *(built in)* | Full | Yes, triggers never shown | Automatic (zero extra tokens) | `.\start-radio.bat` |
 | **OpenCode** *(2.x)* | Full | Yes (`opencode serve`) | Automatic (zero extra tokens) | `.\scripts\start-openatc.ps1` |
 | **OpenBot** | Standalone MCP | Reactive | Yes (`speak_transmission`) | `.\start-openbot.bat` |
 | **Claude Code** | Standalone MCP | Reactive | Yes (`speak_transmission`) | `.\start-openbot.bat` + `claude mcp add` |
 | **Codex CLI** | Standalone MCP | Reactive | Yes (`speak_transmission`) | `.\start-openbot.bat` + `config.toml` |
-| **Gemini CLI** | Standalone MCP | Reactive | Yes (`speak_transmission`) | `.\start-openbot.bat` + `settings.json` |
+| **Antigravity CLI (`agy`)** | Standalone MCP | Reactive | Yes (`speak_transmission`) | `.\start-openbot.bat` + `agy mcp add` |
 | **Cursor / VS Code / Any HTTP MCP client** | Standalone MCP | Reactive | Yes (`speak_transmission`) | `.\start-openbot.bat` + MCP URL |
 
 > **Why the difference?** When launched via `scripts/start-openatc.ps1`, OpenATC connects to OpenCode's local server API to push proactive controller callouts and listen to finished replies for TTS automatically. When run standalone (`start-openbot.bat`), OpenATC adds a `say` parameter to `update_atc_state` (records the clearance and speaks it in one call) and a `speak_transmission` tool for replies that change nothing, so any client can play replies through the VHF voice pipeline.
@@ -126,13 +129,47 @@ Copy `config/openatc.example.json` to `config/openatc.json` (gitignored):
 
 ### 3. Fly
 
-#### Option A: With OpenCode *(Full Proactive ATC + Auto Voice)*
+#### Option A: Radio Web UI *(Full Proactive ATC + Auto Voice, Any AI)*
+Double-click **`start-radio.bat`**. It builds and starts OpenATC and opens `http://127.0.0.1:5210/` in your browser. Type your calls at the bottom and tune the radios in the cockpit as usual. Closing the window stops everything.
+
+Out of the box it uses the first of these it finds: a configured API, Claude Code, Codex CLI, OpenCode, Antigravity CLI (`agy`). To choose, set `Brain:Type` in `config/openatc.json`, or name it for one session:
+
+```powershell
+.\start-radio.bat Agy             # Api, Claude, Codex, OpenCode or Agy
+.\start-radio.bat --mock Claude   # without the simulator
+```
+
+| `Brain:Type` | Uses | Notes |
+|---|---|---|
+| `Api` | An API key, or a local model | Normally the fastest. Works with DeepSeek, OpenRouter, OpenAI, Gemini, LM Studio, Ollama and other OpenAI-compatible services. The model must support tool calling. |
+| `Claude` | Locally installed `claude` CLI | `claude` must be installed and signed in. Defaults to Sonnet with low effort. |
+| `Codex` | Locally installed `codex` CLI | `codex` must be installed and signed in. Defaults to low effort. |
+| `OpenCode` | Locally installed `opencode` CLI | Uses `opencode serve` with the model set in OpenCode, or `Brain:OpenCode:Model`. |
+| `Agy` | Locally installed `agy` CLI | `agy` must be installed and signed in. Defaults to `gemini-4-hydrogen-low` with low effort (or set any model from `agy models`). |
+
+For `Api`, put this in `config/openatc.json` (ignored by git, so the key stays on your computer):
+
+```jsonc
+"Brain": {
+  "Type": "Api",
+  "Api": {
+    "BaseUrl": "https://api.deepseek.com",
+    "Model": "deepseek-flash",
+    "ApiKey": "your key",            // or "ApiKeyVariable": "NAME_OF_AN_ENVIRONMENT_VARIABLE"
+    "ExtraBody": { "thinking": { "type": "disabled" } }   // DeepSeek only: answers without thinking first
+  }
+}
+```
+
+The AI can use the ATC tools only: the command line programs run with their file and shell access switched off. The page has no password, so it is reachable from this computer only.
+
+#### Option B: With OpenCode *(Full Proactive ATC + Auto Voice)*
 ```powershell
 .\scripts\start-openatc.ps1
 ```
 This builds OpenATC, starts a private `opencode serve` on port `5211` and OpenATC on `5210`, and opens the ATC chat with `prompts/opencode.jsonc` (sandboxed so the `atc` agent can only call OpenATC tools). Closing the chat stops both.
 
-#### Option B: With OpenBot, Claude Code, Codex, Gemini CLI, or Any HTTP MCP Client
+#### Option C: With OpenBot, Claude Code, Codex, Antigravity CLI (`agy`), or Any HTTP MCP Client
 Double-click **`start-openbot.bat`** (or run `.\start-openbot.bat` in PowerShell). It builds and runs OpenATC standalone at `http://127.0.0.1:5210/mcp` with voice enabled (`say` / `speak_transmission`).
 
 Then connect your harness:
@@ -146,17 +183,13 @@ Then connect your harness:
   [mcp_servers.openatc]
   url = "http://127.0.0.1:5210/mcp"
   ```
-- **Gemini CLI (`.gemini/settings.json`):**
-  ```json
-  {
-    "mcpServers": {
-      "openatc": { "httpUrl": "http://127.0.0.1:5210/mcp" }
-    }
-  }
+- **Antigravity CLI (`agy`):**
+  ```powershell
+  agy mcp add openatc http://127.0.0.1:5210/mcp
   ```
 
 ### Loading Your SimBrief Plan
-Generate your flight on SimBrief as usual, then tell ATC once in chat:
+Generate your flight on SimBrief as usual, then press **Load SimBrief** in the Radio Web UI, or tell ATC once in chat:
 - `Load my SimBrief plan` *(if `SimBriefUsername` is set in `config/openatc.json`)*, or
 - `Load my SimBrief plan, username <your_username>`
 
@@ -167,6 +200,7 @@ Generate your flight on SimBrief as usual, then tell ATC once in chat:
 Test the entire ATC + frequency-gating + voice loop without opening the simulator:
 
 ```powershell
+.\start-radio.bat --mock            # Radio Web UI; click a frequency there to tune COM1
 .\scripts\start-openatc.ps1 -Mock    # with OpenCode
 .\start-openbot.bat --mock           # standalone for OpenBot / other MCP clients
 ```
@@ -209,6 +243,7 @@ Invoke-RestMethod http://127.0.0.1:5210/voice/say -Method Post -ContentType appl
 Most of the wait is the model thinking and making rounds of tool calls. A routine call should take two or three rounds: the context, the state update (which also speaks), and the written reply.
 
 - **Pick a fast model and turn its reasoning down.** ATC needs quick, rule-following replies rather than deep thought.
+- **Radio Web UI:** Set `ReasoningEffort` (`Api`) or `Effort` (`Claude`, `Codex`) under `Brain` in `config/openatc.json`. The window shows how long each answer took (`answered after ... ms`).
 - **OpenCode:** Reasoning levels are model *variants*, written after a `#`. Set one on the `atc` agent in `prompts/opencode.jsonc`, e.g. `"model": "provider/model#low"`. The top-level `"model"` setting ignores variants, variant names differ per model, and an unknown one is an error.
 - **OpenBot and other clients:** Choose a fast model and the lowest reasoning/thinking level offered. If you pasted the prompts into your agent, paste the current `prompts/AGENTS.md` and `prompts/atc-core.md` again after updating OpenATC.
 - **Voice:** Speech starts after the first phrase, while the rest is still being made. The server log shows the delay (`on the radio after ... ms`). If it is long, raise `Voice.Threads`; if the simulator stutters when ATC talks, lower it.
@@ -243,6 +278,19 @@ dotnet test
 - Live connection status: `http://127.0.0.1:5210/status`
 - Loaded voices & audio devices: `http://127.0.0.1:5210/voice`
 - See [PLAN.md](PLAN.md) for the full architecture and roadmap.
+
+---
+
+## Provider Terms & Usage
+
+OpenATC is designed for **personal, local, single-user** flight simulation and uses only official, documented interfaces:
+
+- **No credential scraping or private APIs:** OpenATC never reads, extracts, spoofs, or proxies OAuth tokens, session cookies, or undocumented backend endpoints.
+- **Standard MCP (`/mcp`):** Connects directly as a local Streamable HTTP MCP server inside your client's own UI or CLI.
+- **Direct API (`Brain:Type = "Api"`):** Calls standard OpenAI-compatible `/chat/completions` endpoints with your own API key or a local model (Ollama, LM Studio).
+- **Local CLI adapters (`Agy`, `Claude`, `Codex`, `OpenCode`):** Invokes your locally installed official CLI via its documented headless/server flags (`agy -p`, `claude -p`, `codex exec`, `opencode serve`) connected to OpenATC's local `/radio/mcp` server.
+
+You are responsible for using each AI provider in accordance with their Terms of Service. If a consumer subscription restricts automated CLI wrappers, use **Direct API (`Api`)** with an API key / local model or connect directly via **Standard MCP (`/mcp`)**.
 
 ---
 

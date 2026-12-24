@@ -94,6 +94,50 @@ public sealed class OpenCodeClient(HttpClient http, OpenAtcOptions options, ILog
         }
     }
 
+    /// <param name="model">"provider/model" or "provider/model#variant". Null for the one set in OpenCode.</param>
+    public async Task<string> CreateSessionAsync(string title, string? model, CancellationToken cancellationToken)
+    {
+        object? chosen = null;
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            var parts = model.Split('/', 2);
+            if (parts.Length < 2) throw new JsonException($"The model \"{model}\" must be written as provider/model.");
+            var name = parts[1].Split('#', 2);
+            chosen = name.Length > 1 ? new { providerID = parts[0], id = name[0], variant = name[1] } : new { providerID = parts[0], id = name[0] };
+        }
+        using var json = await PostAsync("/api/session",
+            chosen is null ? new { title, agent = "atc", location = new { directory = options.OpenCodeDirectory } }
+                : new { title, agent = "atc", location = new { directory = options.OpenCodeDirectory }, model = chosen }, cancellationToken);
+        return json!.RootElement.GetProperty("data").GetProperty("id").GetString()!;
+    }
+
+    /// <summary>Asks a question. The answer arrives among the <see cref="EventsAsync">events</see>.</summary>
+    public async Task PromptAsync(string session, string text, CancellationToken cancellationToken) =>
+        (await PostAsync($"/api/session/{session}/prompt", new { text }, cancellationToken))?.Dispose();
+
+    public async Task InterruptAsync(string session, CancellationToken cancellationToken)
+    {
+        try
+        {
+            (await PostAsync($"/api/session/{session}/interrupt", null, cancellationToken))?.Dispose();
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or OperationCanceledException)
+        {
+            logger.LogWarning("Could not stop OpenCode: {Message}", e.Message);
+        }
+    }
+
+    private async Task<JsonDocument?> PostAsync(string path, object? body, CancellationToken cancellationToken)
+    {
+        using var request = Request(HttpMethod.Post, path);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        using var response = await http.SendAsync(request, cancellationToken);
+        var text = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"{(int)response.StatusCode} {(text.Length > 300 ? text[..300] : text)}");
+        return text.Length == 0 ? null : JsonDocument.Parse(text);
+    }
+
     /// <summary>Everything that happens in OpenCode, as JSON, until the connection ends.</summary>
     public async IAsyncEnumerable<string> EventsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
