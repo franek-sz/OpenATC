@@ -304,6 +304,44 @@ Bring full proactive ATC (with **100% hidden `[ATC_EVENT]` triggers**), automati
   - Keep `/mcp` fully functional alongside the Web UI so OpenCode, OpenBot, Claude Code, Codex, and Antigravity CLI (`agy`) continue working without breaking changes.
 - **Done when:** You can launch OpenATC in browser Radio UI mode (Live MSFS 2024 or Mock), fly with your chosen brain (`Direct API`, `OpenCode`, or `Claude/Codex/Agy CLI`), receive proactive ATC handoffs/climbs/TOD/traffic calls with **zero `[ATC_EVENT]` messages shown in chat**, hear every transmission automatically through Piper + VHF, and all unit + HTTP/SSE integration tests pass.
 
+### Phase 10 — Local Speech-to-Text (STT) & Throttle/HOTAS Push-to-Talk ($0 Extra Cost) *(Next)*
+Enable 100% hands-free voice ATC inside the Radio Web UI by letting pilots bind a physical throttle, yoke, or HOTAS button (or keyboard/mouse hotkey) and speak directly to ATC while MSFS 2024 stays fullscreen/focused — running locally on CPU at $0/month and 0 MB GPU VRAM.
+
+- **1. Local Speech-to-Text Engine (`ISpeechRecognizer` via `sherpa-onnx`):**
+  - Reuses the already-installed `org.k2fsa.sherpa.onnx` package (`OfflineRecognizer`) — no new AI/ML runtimes needed, CPU-only so MSFS 2024 keeps 100% of GPU VRAM.
+  - Supports fast int8 ONNX English models: **Whisper `base.en` / `small.en`** (~150–300 MB) and/or **NVIDIA Parakeet TDT** int8 (~200–450 MB), targeting **~0.2–0.6 s** transcription latency for a 3–6 s pilot call.
+  - Add `scripts/install-stt.ps1` (matching `scripts/install-voices.ps1` with SHA-256 verification and atomic unpack) to download the model into `%LOCALAPPDATA%\OpenATC\stt\`.
+  - Clean transcript filtering: ignore accidental short taps (< 250 ms) and silence below energy threshold, strip model artifacts (`[BLANK_AUDIO]`, `(music)`, etc.), and rely on live `[ATC_CONTEXT]` (callsign, airport, runways, SimBrief plan) so minor phonetic variations are understood accurately by the ATC brain.
+- **2. Windows Microphone Capture (`IMicrophoneCapture` via `NAudio.Wasapi`):**
+  - Reuses `NAudio.Wasapi` (`WasapiCapture`) to record from the configured headset microphone (`Stt:InputDevice`, substring match like `"Headset"`, blank = Windows default communications device) and resample in memory to 16 kHz mono float32.
+  - Safety max recording length (default 30 s) so a stuck switch cannot grow memory unbounded.
+  - Optional subtle PTT key-up / key-down sidetone click through `IAudioOutput` for instant headset feedback without looking away from the cockpit.
+- **3. Background Throttle / Yoke / HOTAS & Hotkey PTT (`IPttWatcher`):**
+  - **Runs natively inside `OpenATC.Server` on Windows** (not relying on the browser Gamepad API, which pauses when MSFS 2024 has window focus).
+  - **Flight Controller Input (DirectInput via `Vortice.DirectInput` or Windows Raw Input HID):** Reads up to **128 buttons** (plus optional POV hat directions) on any USB flight peripheral (Thrustmaster TCA Airbus Quadrant/Sidestick, Honeycomb Alpha/Bravo, WinWing, Virpil, VKB, Logitech, Xbox) even while MSFS 2024 is fullscreen/focused.
+  - **Keyboard & Mouse Hotkeys:** Also supports binding a global key or mouse side button (e.g., `Right Ctrl`, `Caps Lock`, `Mouse4`/`Mouse5`).
+  - **One-Click Interactive Binding:** `POST /radio/ptt/bind` listens across all connected controllers and keyboard/mouse for ~10 s; the first button pressed is captured and saved cleanly to `config/openatc.json` (device name/GUID + button index, or key code).
+  - **Web UI Hold-to-Talk Fallback:** Click-and-hold mic button in the Radio Web UI for pilots without a hardware binding.
+- **4. Configuration (`OpenAtc:Stt` in `config/openatc.example.json`):**
+  - `Enabled` (default `true`; stays gracefully idle when no STT model is installed)
+  - `Model`, `ModelsPath` (default `%LOCALAPPDATA%\OpenATC\stt`), `Threads` (`0` = auto 2–4 CPU threads)
+  - `InputDevice` (microphone name substring; empty = Windows default communications mic)
+  - `Ptt` (`Kind`: `None` | `Joystick` | `Key`, `DeviceName`, `DeviceGuid`, `Button`, `Key`)
+  - `AutoTransmit` (`true` = transcribe and immediately call `RadioSession.Transmit(text)` for hands-free flying; `false` = put recognized text into the Web UI input box to review/edit before sending)
+  - `SidetoneClick` (`true`), `MinimumDurationMs` (`250`), `MaxDurationSeconds` (`30`)
+- **5. Radio Web UI & Endpoints (`wwwroot/` + SSE `/radio/stream`):**
+  - Live **`TX`** / **`TRANSCRIBING`** status lamp and input mic level indicator in the Radio Web UI while PTT is held.
+  - Toolbar controls: **Hold-to-Talk** mic button + **Mic & PTT** dialog (pick input device, click **"Bind throttle button or key..."**, toggle **Auto-transmit**, run **Test Mic**, view installed STT model).
+  - Localhost + `Origin` CSRF-protected endpoints:
+    - `GET /radio/stt` — installed STT models, input audio devices, connected flight controllers, and active PTT binding
+    - `POST /radio/stt` — update mic device, auto-transmit, or enabled state (saving user choices to `config/openatc.json`)
+    - `POST /radio/ptt/bind` — capture the next throttle/joystick/key press and save it as the PTT binding
+    - `POST /radio/ptt/start` & `POST /radio/ptt/stop` — Web UI hold-to-talk start/stop triggers
+    - `POST /radio/stt/test` — record & transcribe a test phrase without transmitting to ATC
+- **6. Testing & Verification (`SttTests.cs`):**
+  - Unit tests with fake `IMicrophoneCapture`, fake `ISpeechRecognizer`, and fake `IPttWatcher`: PTT press/release lifecycle, short-tap & silence rejection, max-duration cutoff, auto-transmit vs. draft-to-input mode, interactive bind capture, and SSE `tx`/`transcribing`/`draft` updates.
+  - **Done when:** You can bind a button on your throttle/HOTAS from the Radio Web UI, stay fullscreen in MSFS 2024, hold the button and speak a clearance/taxi/takeoff call, see it transcribe locally in < 1 s into the Web UI transcript, and hear ATC reply in your headset via Piper + VHF — with all unit and integration tests passing.
+
 ---
 
 ## 8. Resolved Decisions (Reference)
