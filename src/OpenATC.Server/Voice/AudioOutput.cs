@@ -19,15 +19,7 @@ public sealed class WindowsAudioOutput(OpenAtcOptions options, ILogger<WindowsAu
 {
     private bool _warnedAboutDevice;
 
-    public IReadOnlyList<string> Devices
-    {
-        get
-        {
-            if (!OperatingSystem.IsWindows()) return [];
-            using var devices = new MMDeviceEnumerator();
-            return [.. devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).Select(d => { using (d) return d.FriendlyName; })];
-        }
-    }
+    public IReadOnlyList<string> Devices => SoundDevices.Names(DataFlow.Render);
 
     public async Task PlayAsync(IAsyncEnumerable<AudioClip> parts, CancellationToken cancellationToken)
     {
@@ -64,24 +56,10 @@ public sealed class WindowsAudioOutput(OpenAtcOptions options, ILogger<WindowsAu
 
     private MMDevice FindDevice()
     {
-        using var devices = new MMDeviceEnumerator();
-        if (!string.IsNullOrWhiteSpace(options.Voice.OutputDevice))
-        {
-            MMDevice? match = null;
-            foreach (var device in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
-            {
-                if (match is null && device.FriendlyName.Contains(options.Voice.OutputDevice, StringComparison.OrdinalIgnoreCase)) match = device;
-                else device.Dispose();
-            }
-            if (match is not null)
-            {
-                _warnedAboutDevice = false;
-                return match;
-            }
-            if (!_warnedAboutDevice) logger.LogWarning("No sound device matches \"{Device}\"; ATC plays on the Windows default", options.Voice.OutputDevice);
-            _warnedAboutDevice = true;
-        }
-        return devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Communications);
+        var device = SoundDevices.Find(DataFlow.Render, options.Voice.OutputDevice, out var found);
+        if (!found && !_warnedAboutDevice) logger.LogWarning("No sound device matches \"{Device}\"; ATC plays on the Windows default", options.Voice.OutputDevice);
+        _warnedAboutDevice = !found;
+        return device;
     }
 
     public static byte[] ToPcm(AudioClip clip, double volume = 1)

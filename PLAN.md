@@ -304,12 +304,12 @@ Bring full proactive ATC (with **100% hidden `[ATC_EVENT]` triggers**), automati
   - Keep `/mcp` fully functional alongside the Web UI so OpenCode, OpenBot, Claude Code, Codex, and Antigravity CLI (`agy`) continue working without breaking changes.
 - **Done when:** You can launch OpenATC in browser Radio UI mode (Live MSFS 2024 or Mock), fly with your chosen brain (`Direct API`, `OpenCode`, or `Claude/Codex/Agy CLI`), receive proactive ATC handoffs/climbs/TOD/traffic calls with **zero `[ATC_EVENT]` messages shown in chat**, hear every transmission automatically through Piper + VHF, and all unit + HTTP/SSE integration tests pass.
 
-### Phase 10 — Local Speech-to-Text (STT) & Throttle/HOTAS Push-to-Talk ($0 Extra Cost) *(Next)*
+### Phase 10 — Local Speech-to-Text (STT) & Throttle/HOTAS Push-to-Talk ($0 Extra Cost) *(Done — Live-Tested)*
 Enable 100% hands-free voice ATC inside the Radio Web UI by letting pilots bind a physical throttle, yoke, or HOTAS button (or keyboard/mouse hotkey) and speak directly to ATC while MSFS 2024 stays fullscreen/focused — running locally on CPU at $0/month and 0 MB GPU VRAM.
 
 - **1. Local Speech-to-Text Engine (`ISpeechRecognizer` via `sherpa-onnx`):**
   - Reuses the already-installed `org.k2fsa.sherpa.onnx` package (`OfflineRecognizer`) — no new AI/ML runtimes needed, CPU-only so MSFS 2024 keeps 100% of GPU VRAM.
-  - Supports fast int8 ONNX English models: **Whisper `base.en` / `small.en`** (~150–300 MB) and/or **NVIDIA Parakeet TDT** int8 (~200–450 MB), targeting **~0.2–0.6 s** transcription latency for a 3–6 s pilot call.
+  - Uses **NVIDIA Parakeet TDT 0.6B v2** int8 by default (460 MB download): the most accurate with numbers in a comparison on synthetic pilot calls with British, American, Polish and German accents, at ~0.3–0.7 s for a 3–6 s call on 4 threads. **Whisper `base.en`** is the smaller choice. Whisper `small.en` (~1.9 s) was too slow, and Parakeet 110M dropped digits.
   - Add `scripts/install-stt.ps1` (matching `scripts/install-voices.ps1` with SHA-256 verification and atomic unpack) to download the model into `%LOCALAPPDATA%\OpenATC\stt\`.
   - Clean transcript filtering: ignore accidental short taps (< 250 ms) and silence below energy threshold, strip model artifacts (`[BLANK_AUDIO]`, `(music)`, etc.), and rely on live `[ATC_CONTEXT]` (callsign, airport, runways, SimBrief plan) so minor phonetic variations are understood accurately by the ATC brain.
 - **2. Windows Microphone Capture (`IMicrophoneCapture` via `NAudio.Wasapi`):**
@@ -318,7 +318,7 @@ Enable 100% hands-free voice ATC inside the Radio Web UI by letting pilots bind 
   - Optional subtle PTT key-up / key-down sidetone click through `IAudioOutput` for instant headset feedback without looking away from the cockpit.
 - **3. Background Throttle / Yoke / HOTAS & Hotkey PTT (`IPttWatcher`):**
   - **Runs natively inside `OpenATC.Server` on Windows** (not relying on the browser Gamepad API, which pauses when MSFS 2024 has window focus).
-  - **Flight Controller Input (DirectInput via `Vortice.DirectInput` or Windows Raw Input HID):** Reads up to **128 buttons** (plus optional POV hat directions) on any USB flight peripheral (Thrustmaster TCA Airbus Quadrant/Sidestick, Honeycomb Alpha/Bravo, WinWing, Virpil, VKB, Logitech, Xbox) even while MSFS 2024 is fullscreen/focused.
+  - **Flight Controller Input (Windows Raw Input HID, no extra package):** Reads up to **128 buttons** (not POV hat directions) on any USB flight peripheral (Thrustmaster TCA Airbus Quadrant/Sidestick, Honeycomb Alpha/Bravo, WinWing, Virpil, VKB, Logitech, Xbox) even while MSFS 2024 is fullscreen/focused.
   - **Keyboard & Mouse Hotkeys:** Also supports binding a global key or mouse side button (e.g., `Right Ctrl`, `Caps Lock`, `Mouse4`/`Mouse5`).
   - **One-Click Interactive Binding:** `POST /radio/ptt/bind` listens across all connected controllers and keyboard/mouse for ~10 s; the first button pressed is captured and saved cleanly to `config/openatc.json` (device name/GUID + button index, or key code).
   - **Web UI Hold-to-Talk Fallback:** Click-and-hold mic button in the Radio Web UI for pilots without a hardware binding.
@@ -326,7 +326,7 @@ Enable 100% hands-free voice ATC inside the Radio Web UI by letting pilots bind 
   - `Enabled` (default `true`; stays gracefully idle when no STT model is installed)
   - `Model`, `ModelsPath` (default `%LOCALAPPDATA%\OpenATC\stt`), `Threads` (`0` = auto 2–4 CPU threads)
   - `InputDevice` (microphone name substring; empty = Windows default communications mic)
-  - `Ptt` (`Kind`: `None` | `Joystick` | `Key`, `DeviceName`, `DeviceGuid`, `Button`, `Key`)
+  - `Ptt` (`Kind`: `None` | `Joystick` | `Key`, `DeviceId`, `DeviceName`, `Button`, `Key`)
   - `AutoTransmit` (`true` = transcribe and immediately call `RadioSession.Transmit(text)` for hands-free flying; `false` = put recognized text into the Web UI input box to review/edit before sending)
   - `SidetoneClick` (`true`), `MinimumDurationMs` (`250`), `MaxDurationSeconds` (`30`)
 - **5. Radio Web UI & Endpoints (`wwwroot/` + SSE `/radio/stream`):**
@@ -335,12 +335,43 @@ Enable 100% hands-free voice ATC inside the Radio Web UI by letting pilots bind 
   - Localhost + `Origin` CSRF-protected endpoints:
     - `GET /radio/stt` — installed STT models, input audio devices, connected flight controllers, and active PTT binding
     - `POST /radio/stt` — update mic device, auto-transmit, or enabled state (saving user choices to `config/openatc.json`)
-    - `POST /radio/ptt/bind` — capture the next throttle/joystick/key press and save it as the PTT binding
+    - `POST /radio/ptt/bind` & `POST /radio/ptt/unbind` — capture the next throttle/joystick/key press and save it as the PTT binding, or remove it
     - `POST /radio/ptt/start` & `POST /radio/ptt/stop` — Web UI hold-to-talk start/stop triggers
     - `POST /radio/stt/test` — record & transcribe a test phrase without transmitting to ATC
 - **6. Testing & Verification (`SttTests.cs`):**
   - Unit tests with fake `IMicrophoneCapture`, fake `ISpeechRecognizer`, and fake `IPttWatcher`: PTT press/release lifecycle, short-tap & silence rejection, max-duration cutoff, auto-transmit vs. draft-to-input mode, interactive bind capture, and SSE `tx`/`transcribing`/`draft` updates.
   - **Done when:** You can bind a button on your throttle/HOTAS from the Radio Web UI, stay fullscreen in MSFS 2024, hold the button and speak a clearance/taxi/takeoff call, see it transcribe locally in < 1 s into the Web UI transcript, and hear ATC reply in your headset via Piper + VHF — with all unit and integration tests passing.
+
+### Phase 11 — Speech Recognition Accuracy, Accent Resilience & Audio Polish *(Implemented — Awaiting Live Test)*
+Eliminate clunky STT feel, clipped opening syllables, and misheard aviation/accented phrases while keeping $0 local CPU execution as the default.
+
+Measured on 126 synthetic pilot calls (9 voices: Polish, German, British and American accents), as errors in spoken digits:
+
+| Condition | Parakeet v2 before | With this phase |
+|---|---|---|
+| Clean | 7.8% | 4.3% |
+| First and last syllable clipped | 11.7% | 5.3% |
+| Fan noise | 14.0% | 5.9% |
+| Quiet microphone | 8.4% | 5.6% |
+
+- **1. Audio Preprocessing & Zero-Cutoff Recording (`Microphone.cs` + `SpeechAudioFilter`):**
+  - **80 Hz high-pass filter:** Strips PC fan noise, desk bumps, breath pops, and MSFS engine/subwoofer rumble before recognition.
+  - **RMS / peak gain normalization + soft limiter:** Brings quiet headset mics up to an optimal level so accented consonants (`t`/`d`/`th`/`r`) stay crisp instead of being starved.
+  - **200 ms leading & trailing silence padding:** Prevents Parakeet TDT and Whisper from dropping the first or last syllable on tight PTT releases.
+  - **Optional rolling pre-roll buffer (`Stt:KeepMicWarm`):** Keeps a tiny ~250 ms rolling capture buffer for wired/USB microphones so speaking the instant you press your throttle button never chops off the first word *(kept off by default for Bluetooth headsets that drop audio quality into HFP mode when a mic stays open; toggleable in the Mic & PTT dialog)*.
+- **2. Accent-Resilient Local Models (`scripts/install-stt.ps1` + `SpeechRecognizer.cs`):**
+  - Add **NVIDIA Parakeet TDT 0.6B v3 (`int8`)** (trained across 25 European languages including Polish) as an option. It was expected to beat v2 on accented English but did worse on the synthetic calls (11.2% wrong digits), so **v2 stays the default** until a real voice says otherwise.
+  - Add multilingual **Whisper `large-v3-turbo` (`int8`)** / multilingual `small` as selectable options in `install-stt.ps1` (verified SHA-256 hashes) and selectable in the Mic & PTT dialog. Turbo gets 6.5% of digits wrong without hotwords, but takes about 3.4 s per call.
+- **3. Dynamic Aviation Hotwords & Context Biasing (`SpeechRecognizer.cs`):**
+  - Enable `sherpa-onnx` `modified_beam_search` + dynamic hotwords on transducer models (with configurable `Stt:HotwordsScore` and clean greedy fallback when unsupported). The default of `1.0` got the most right; from `1.5` on, words appeared that nobody had said. The beam search of sherpa-onnx 1.13.8 sometimes returns nothing, so such a call is decoded again with the silence around it shifted.
+  - Build hotwords automatically from the live flight (`AtcState` + `FlightPlan` + cached `AirportLayout`): airline, origin/destination airport names, SID/STAR & waypoint names, station names, plus core aviation vocabulary (`QNH`, `altimeter`, `squawk`, `flight level`, `line up`, `hold short`, `wilco`, `roger`, `mayday`, `pan-pan`, `niner`, `decimal`, `taxi`, `pushback`). **No runways, squawks or other numbers:** a model that expects the assigned value hears it even when the pilot reads back another one, which is the mistake ATC has to catch. The NATO alphabet made results slightly worse, so it is left out as well.
+- **4. STT-Tolerant ATC Prompting (`prompts/AGENTS.md` / `prompts/atc-core.md`):**
+  - Add concise guidance instructing the ATC brain that pilot transmissions may arrive from speech-to-text with phonetic/spelling quirks (e.g., *"Q and H"*, *"locked 123"*, *"minor"* for *"niner"*, *"runway to nine"*), and to interpret them generously using `[ATC_CONTEXT]` without commenting on transcription artifacts.
+- **5. Optional Cloud / Local-Server Transcription API (`Stt:Provider = "Local" | "Api"`):**
+  - Keep free local `sherpa-onnx` as default, and optionally allow pointing `Stt:Api` at any OpenAI-compatible `/audio/transcriptions` endpoint (e.g., Groq `whisper-large-v3-turbo`, OpenAI `gpt-4o-mini-transcribe`, or a local `whisper.cpp` server), passing active callsign/airport/runways in the `prompt` hint for near-perfect accented recognition in ~200 ms.
+- **6. Testing & Verification (`SpeechTests.cs`):**
+  - Unit tests covering high-pass/normalization/silence-padding DSP, rolling pre-roll capture, dynamic aviation hotword generation, and mocked `/audio/transcriptions` HTTP client.
+  - **Done when:** Accented aviation calls (clearances, readbacks, runway requests, Maydays) transcribe cleanly without clipped opening words, recognize live callsigns/runways/QNH reliably, and all unit + integration tests pass.
 
 ---
 

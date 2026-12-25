@@ -1,4 +1,3 @@
-using NAudio.Wave;
 using OpenATC.Server.Services;
 
 namespace OpenATC.Server.Voice;
@@ -23,11 +22,7 @@ public static class VoiceEndpoints
         app.MapPost("/voice/render", (VoiceSample sample, RadioVoice voice) =>
         {
             var parts = voice.Render(sample.Text, For(sample, voice)).ToList();
-            if (parts.Count == 0) return Results.Problem("No voice is installed.");
-            var clip = AudioClip.Join(parts);
-            var file = new MemoryStream();
-            WaveFileWriter.WriteWavFileToStream(file, new RawSourceWaveStream(new MemoryStream(WindowsAudioOutput.ToPcm(clip)), new WaveFormat(clip.SampleRate, 16, 1)));
-            return Results.Bytes(file.ToArray(), "audio/wav");
+            return parts.Count == 0 ? Results.Problem("No voice is installed.") : Results.Bytes(AudioClip.Join(parts).ToWav(), "audio/wav");
         });
     }
 

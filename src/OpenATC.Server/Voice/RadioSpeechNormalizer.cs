@@ -39,6 +39,13 @@ public static partial class RadioSpeechNormalizer
     /// <summary>Four capitals are an airport code to be spelled, except when the model is only being emphatic.</summary>
     private static readonly HashSet<string> PlainWords = ["HOLD", "STOP", "TAXI", "LINE", "WAIT", "TURN", "LEFT", "ONLY", "LAND", "VIA", "AND", "THE", "NOT", "FOR", "STAR", "SID"];
 
+    /// <summary>"LOT 123" and "LOT123" are both flown by "Lot", and "Speedbird 9" by "Speedbird". Empty for a registration.</summary>
+    public static string AirlineOf(string callsign)
+    {
+        var name = new string([.. callsign.TakeWhile(c => char.IsLetter(c) || c == ' ')]).Trim();
+        return Airlines.GetValueOrDefault(name) ?? (callsign.Any(char.IsDigit) && name.Length > 2 ? name : "");
+    }
+
     public static string Normalize(string text, PhraseologyStyle style, string? callsign = null)
     {
         var point = style == PhraseologyStyle.FAA ? " point " : " decimal ";

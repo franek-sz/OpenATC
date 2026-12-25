@@ -1,13 +1,15 @@
 using OpenATC.Server.Navigation;
 using OpenATC.Server.Services;
 using OpenATC.Server.SimConnect;
+using OpenATC.Server.Speech;
 using OpenATC.Server.Voice;
 
 namespace OpenATC.Server.Radio;
 
 /// <summary>What the Web UI shows around the transcript, as of now.</summary>
 public sealed class RadioReport(
-    AtcStateMachine atc, ISimConnectClient sim, AirportDirectory airports, RadioSession radio, OpenAtcOptions options, RadioVoice? voice = null)
+    AtcStateMachine atc, ISimConnectClient sim, AirportDirectory airports, RadioSession radio, PushToTalk ptt, OpenAtcOptions options,
+    RadioVoice? voice = null)
 {
     private const double TrafficRadiusNm = 40;
     private const int TrafficRows = 15;
@@ -51,6 +53,8 @@ public sealed class RadioReport(
             Brain = radio.Brain?.Name,
             radio.Problem,
             Voice = voice is null ? null : new { voice.Muted, options.Voice.Volume },
+            // Null when the pilot cannot talk here.
+            Microphone = ptt.Active ? new { ptt.Phase, Button = options.Stt.Ptt.Label } : null,
             Frequencies = airport is null ? null : Enum.GetValues<ControllerRole>()
                 .SelectMany(role => FrequencyAdvisor.For(airport, role).Take(4).Select(f => new { Role = role, f.Name, Frequency = RadioFrequency.Format(f.Khz) }))
                 // Departures are often worked by approach, which is listed on its own.

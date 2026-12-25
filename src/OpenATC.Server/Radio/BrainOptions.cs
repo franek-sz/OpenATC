@@ -40,26 +40,32 @@ public sealed class CliOptions : ModelOptions
     public string? Effort { get; set; }
 }
 
-public sealed class ApiOptions : ModelOptions
+/// <summary>A web service with an OpenAI-compatible API.</summary>
+public class EndpointOptions : ModelOptions
 {
-    /// <summary>Everything before "/chat/completions".</summary>
-    public string BaseUrl { get; set; } = "https://api.deepseek.com";
+    /// <summary>Everything before "/chat/completions" or "/audio/transcriptions".</summary>
+    public string BaseUrl { get; set; } = "";
 
     public string? ApiKey { get; set; }
 
     /// <summary>Name of an environment variable that holds the key, to keep it out of the config file.</summary>
     public string? ApiKeyVariable { get; set; }
 
-    public string? ReasoningEffort { get; set; }
-
-    /// <summary>Anything else the provider wants in the request, e.g. {"thinking": {"type": "disabled"}}.</summary>
-    internal JsonObject? ExtraBody { get; set; }
-
     public string? Key => !string.IsNullOrWhiteSpace(ApiKey) ? ApiKey.Trim()
         : string.IsNullOrWhiteSpace(ApiKeyVariable) ? null
         : Environment.GetEnvironmentVariable(ApiKeyVariable) is { Length: > 0 } key ? key.Trim() : null;
 
     public bool IsLocal => Uri.TryCreate(BaseUrl, UriKind.Absolute, out var url) && url.IsLoopback;
+}
+
+public sealed class ApiOptions : EndpointOptions
+{
+    public ApiOptions() => BaseUrl = "https://api.deepseek.com";
+
+    public string? ReasoningEffort { get; set; }
+
+    /// <summary>Anything else the provider wants in the request, e.g. {"thinking": {"type": "disabled"}}.</summary>
+    internal JsonObject? ExtraBody { get; set; }
 
     /// <summary>Configuration only knows text, so numbers and booleans are recognised by their looks.</summary>
     internal static JsonNode? ToJson(IConfigurationSection section)

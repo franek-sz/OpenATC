@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using OpenATC.Server.Services;
+using OpenATC.Server.Speech;
 using OpenATC.Server.Voice;
 
 namespace OpenATC.Server.Radio;
@@ -57,6 +58,7 @@ public static class RadioEndpoints
             return voice.Transmit("Radio check, readability five, QNH 1013, contact Tower 118.300", speaker)
                 ? Results.NoContent() : Results.BadRequest("The voice is muted.");
         });
+        radio.MapSpeech();
     }
 
     /// <summary>
@@ -83,7 +85,10 @@ public static class RadioEndpoints
         return Results.NoContent();
     }
 
-    /// <summary>"transcript" replaces all lines, "entry" adds one, and "state" comes every second and whenever ATC starts or stops thinking.</summary>
+    /// <summary>
+    /// "transcript" replaces all lines, "entry" adds one, and "state" comes every second and whenever ATC starts or stops thinking.
+    /// While the pilot talks, "microphone" tells how loud. "draft" is for the call box and "hint" for a moment only.
+    /// </summary>
     private static async Task StreamAsync(HttpContext http, RadioSession session, RadioReport report, IHostApplicationLifetime lifetime)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, lifetime.ApplicationStopping);
@@ -95,9 +100,8 @@ public static class RadioEndpoints
         {
             await foreach (var change in subscription.Changes.ReadAllAsync(stop.Token))
             {
-                if (change.Entry is { } entry) await SendAsync("entry", entry);
-                else if (ReferenceEquals(change, RadioChange.Transcript)) await SendAsync("transcript", session.Transcript);
-                else await SendAsync("state", report.Create());
+                await SendAsync(change.Event, change.Data
+                    ?? (ReferenceEquals(change, RadioChange.Transcript) ? session.Transcript : report.Create()));
             }
         }
         catch (OperationCanceledException)

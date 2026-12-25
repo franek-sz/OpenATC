@@ -61,6 +61,7 @@ public sealed class RadioServerTests : IAsyncLifetime
         {
             b.UseSetting("OpenAtc:Mode", "Mock").UseSetting("OpenAtc:Web", "true");
             foreach (var (name, value) in settings) b.UseSetting(name, value);
+            new FakeSpeech().Install(b);
             b.ConfigureTestServices(s => s.RemoveAll<ITtsProvider>().AddSingleton<ITtsProvider>(_tts)
                 .AddSingleton<IAudioOutput>(new FakeAudio()).AddSingleton<IAtcBrain, FakeBrain>()
                 .ConfigureHttpClientDefaults(c => c.ConfigurePrimaryHttpMessageHandler(() => new SimBrief())));

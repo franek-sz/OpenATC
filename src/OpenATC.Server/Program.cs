@@ -3,6 +3,7 @@ using OpenATC.Server;
 using OpenATC.Server.Radio;
 using OpenATC.Server.Services;
 using OpenATC.Server.SimConnect;
+using OpenATC.Server.Speech;
 using OpenATC.Server.Tools;
 using OpenATC.Server.Voice;
 
@@ -40,6 +41,15 @@ builder.Services.AddSingleton<AtcPrompts>();
 builder.Services.AddSingleton<RadioSession>();
 builder.Services.AddHostedService(s => s.GetRequiredService<RadioSession>());
 builder.Services.AddSingleton<RadioReport>();
+builder.Services.AddSingleton(SettingsFile.Default());
+if (options.Stt.Provider == SttProvider.Api) builder.Services.AddSingleton<ISpeechRecognizer, ApiRecognizer>();
+else builder.Services.AddSingleton<ISpeechRecognizer, SherpaRecognizer>();
+builder.Services.AddHttpClient(nameof(ApiRecognizer), http => http.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddSingleton<FlightVocabulary>();
+builder.Services.AddSingleton<IMicrophone, WindowsMicrophone>();
+builder.Services.AddSingleton<IButtonWatcher, RawInputButtons>();
+builder.Services.AddSingleton<PushToTalk>();
+builder.Services.AddHostedService(s => s.GetRequiredService<PushToTalk>());
 // The time limit of a reply is the radio's to set.
 builder.Services.AddHttpClient(nameof(OpenAiCompatibleBrain), http => http.Timeout = Timeout.InfiniteTimeSpan);
 var mcp = builder.Services.AddMcpServer().WithHttpTransport(o => o.ConfigureSessionOptions = RadioTools.Configure).WithTools<AtcTools>().WithTools<LookupTools>();

@@ -15,6 +15,7 @@
   <div class="tools" role="toolbar" aria-label="Flight and display">
     <button type="button" id="simbrief">Load SimBrief</button>
     <button type="button" id="new-flight">New flight</button>
+    <button type="button" id="speech">Mic &amp; PTT</button>
     <button type="button" id="toggle-panel" aria-expanded="true" aria-controls="panel">Hide airport &amp; traffic</button>
     <button type="button" id="theme" class="icon" aria-label="Switch between light and dark theme" title="Switch between light and dark theme">
       <svg class="sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M18.4 5.6l-1.1 1.1M6.7 17.3l-1.1 1.1"/></svg>
@@ -64,6 +65,10 @@
     <form class="ptt" id="ptt">
       <label class="ptt-radio" for="call" id="ptt-radio">COM1</label>
       <input id="call" type="text" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="Warsaw Delivery, LOT 123, stand 1, request IFR clearance to Frankfurt" autofocus>
+      <button type="button" id="talk" class="talk-button" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></svg>
+        <span>Hold to talk</span>
+      </button>
       <button type="submit" id="send" class="primary">Transmit</button>
     </form>
   </main>
@@ -89,6 +94,38 @@
     <h2>Start a new flight?</h2>
     <p>ATC forgets every clearance, the flight plan and this transcript.</p>
     <div class="buttons"><button type="submit" value="cancel">Keep flying</button><button type="submit" value="reset" class="primary">Start new flight</button></div>
+  </form>
+</dialog>
+<dialog id="speech-dialog" class="settings">
+  <form method="dialog">
+    <h2>Mic &amp; PTT</h2>
+    <p class="setting-problem" id="speech-problem" hidden></p>
+    <label class="check"><input type="checkbox" id="speech-enabled"> Talk to ATC with the microphone</label>
+    <fieldset id="speech-settings">
+      <label for="input-device">Microphone</label>
+      <select id="input-device"></select>
+      <div class="setting-row">
+        <button type="button" id="test-mic">Test microphone</button>
+        <div class="meter" aria-hidden="true"><i></i></div>
+      </div>
+      <p id="test-result" role="status">Speak for four seconds. ATC does not hear it.</p>
+      <label class="check"><input type="checkbox" id="keep-warm"> Keep the microphone open</label>
+      <p>Catches your first word when you speak as you press. Nothing is kept until you do. Leave it off for Bluetooth headsets, which sound worse while their microphone is open.</p>
+
+      <h3 id="binding-title">Push-to-talk button</h3>
+      <p class="binding" id="binding"></p>
+      <div class="setting-row">
+        <button type="button" id="bind">Bind button or key</button>
+        <button type="button" id="unbind">Remove</button>
+      </div>
+      <p id="controllers"></p>
+
+      <label class="check"><input type="checkbox" id="auto-transmit"> Send as soon as you let go</label>
+      <p>When off, your words go in the call box first, so you can check them.</p>
+      <div id="model-choice"><label for="speech-model">Speech model</label><select id="speech-model"></select></div>
+      <p class="sent-to" id="sent-to" hidden></p>
+    </fieldset>
+    <div class="buttons"><button type="submit" value="done" class="primary">Done</button></div>
   </form>
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>

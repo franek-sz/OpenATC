@@ -22,7 +22,7 @@ async function post(path, body) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body ?? {}),
     });
-    if (response.ok) return { ok: true };
+    if (response.ok) return { ok: true, data: response.status === 204 ? null : await response.json().catch(() => null) };
     const answer = await response.json().catch(() => null);
     return { ok: false, needsUsername: answer?.needsUsername, error: typeof answer === 'string' ? answer : `OpenATC refused this (${response.status}).` };
   } catch {
@@ -216,6 +216,12 @@ function showPanel() {
   ])] : [make('p', 'None within 40 NM.', 'none')]);
 }
 
+function showActivity() {
+  const microphone = document.body.dataset.microphone;
+  $('activity').textContent = microphone === 'Recording' ? 'You are transmitting' : microphone === 'Transcribing' ? 'Working out what you said'
+    : state?.thinking ? 'ATC is about to answer' : state?.speaking ? 'ATC is transmitting' : '';
+}
+
 function showState(next) {
   state = next;
   showRadios();
@@ -238,7 +244,10 @@ function showState(next) {
   $('problem').hidden = !state.problem;
   $('problem').textContent = state.problem ?? '';
   $('call').disabled = $('send').disabled = !state.active;
-  $('activity').textContent = state.thinking ? 'ATC is about to answer' : state.speaking ? 'ATC is transmitting' : '';
+  $('talk').hidden = !state.microphone;
+  $('talk').title = state.microphone?.button ? `Hold this, or ${state.microphone.button}, to talk` : 'Hold to talk. Bind a button of your throttle or yoke under Mic & PTT.';
+  document.body.dataset.microphone = state.microphone?.phase ?? 'Idle';
+  showActivity();
   if (state.brain) $('activity').title = `Answered by ${state.brain}`;
 
   $('voice').hidden = !state.voice;
@@ -321,6 +330,130 @@ $('test-voice').addEventListener('click', async () => {
 
 $('theme').addEventListener('click', toggleTheme);
 
+// Talking
+
+let holding = null;
+
+function startTalking() {
+  holding ??= post('/radio/ptt/start').then(result => {
+    if (!result.ok) toast(result.error);
+    return result.ok;
+  });
+}
+
+async function stopTalking() {
+  if (!holding) return;
+  // A short press can be over before the server has answered the first request.
+  const started = await holding;
+  holding = null;
+  if (started) post('/radio/ptt/stop');
+}
+
+$('talk').addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  $('talk').setPointerCapture(event.pointerId);
+  startTalking();
+});
+for (const end of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) $('talk').addEventListener(end, stopTalking);
+$('talk').addEventListener('contextmenu', event => event.preventDefault());
+$('talk').addEventListener('keydown', event => {
+  if (event.key !== ' ' && event.key !== 'Enter') return;
+  event.preventDefault();
+  if (!event.repeat) startTalking();
+});
+$('talk').addEventListener('keyup', event => { if (event.key === ' ' || event.key === 'Enter') stopTalking(); });
+
+function showMicrophone({ phase, level }) {
+  document.body.dataset.microphone = phase;
+  // Loudness is felt in steps, not in amplitude: quiet speech should move the meter too.
+  document.body.style.setProperty('--level', phase === 'Recording' && level > 0 ? Math.min(1, Math.max(0, 1 + Math.log10(level) / 2.5)) : 0);
+  showActivity();
+}
+
+function showDraft(text) {
+  const call = $('call');
+  call.value = call.value.trim() ? `${call.value.trim()} ${text}` : text;
+  call.focus();
+}
+
+// Mic & PTT settings
+
+let binding = false;
+
+function showChoices(select, names, chosen, none) {
+  // The setting can be a part of the name, and what it names can be missing at the moment.
+  const match = chosen && (names.find(n => n.toLowerCase().includes(chosen.toLowerCase())) ?? chosen);
+  select.replaceChildren(...[none, ...names, ...(match && !names.includes(match) ? [match] : [])].map((name, i) => {
+    const option = make('option', i > names.length ? `${name} (not found)` : name);
+    option.value = i ? name : '';
+    option.selected = option.value === (match || '');
+    return option;
+  }));
+}
+
+async function showSpeech() {
+  const response = await fetch('/radio/stt').catch(() => null);
+  if (!response?.ok) return toast('OpenATC is not running. Start it again with start-radio.bat.');
+  const speech = await response.json();
+  $('speech-problem').hidden = !speech.problem;
+  $('speech-problem').textContent = speech.problem ?? '';
+  $('speech-enabled').checked = speech.enabled;
+  $('speech-settings').disabled = !speech.enabled;
+  showChoices($('input-device'), speech.microphones, speech.inputDevice, 'Windows default');
+  showChoices($('speech-model'), speech.models, speech.model, 'Best installed');
+  $('model-choice').hidden = speech.models.length < 2;
+  $('test-mic').disabled = !!speech.problem;
+  $('sent-to').hidden = !speech.sentTo;
+  $('sent-to').textContent = `Your speech is sent to ${speech.sentTo} to be written down.`;
+  $('keep-warm').checked = speech.keepMicWarm;
+  $('auto-transmit').checked = speech.autoTransmit;
+  if (!binding) $('binding').textContent = speech.ptt ?? 'None yet';
+  $('unbind').hidden = !speech.ptt;
+  $('controllers').textContent = speech.controllers.length ? `Connected: ${speech.controllers.join(', ')}` : 'No flight controller is connected. A key or a mouse button works too.';
+}
+
+async function changeSpeech(change) {
+  const result = await post('/radio/stt', change);
+  if (!result.ok) toast(result.error);
+  await showSpeech();
+}
+
+$('speech').addEventListener('click', async () => {
+  $('test-result').textContent = 'Speak for four seconds. ATC does not hear it.';
+  await showSpeech();
+  $('speech-dialog').showModal();
+});
+$('speech-enabled').addEventListener('change', event => changeSpeech({ enabled: event.target.checked }));
+$('input-device').addEventListener('change', event => changeSpeech({ inputDevice: event.target.value }));
+$('speech-model').addEventListener('change', event => changeSpeech({ model: event.target.value }));
+$('keep-warm').addEventListener('change', event => changeSpeech({ keepMicWarm: event.target.checked }));
+$('auto-transmit').addEventListener('change', event => changeSpeech({ autoTransmit: event.target.checked }));
+$('unbind').addEventListener('click', async () => {
+  const result = await post('/radio/ptt/unbind');
+  if (!result.ok) toast(result.error);
+  await showSpeech();
+});
+$('bind').addEventListener('click', async () => {
+  binding = true;
+  $('bind').disabled = true;
+  $('binding').textContent = 'Press the button on your throttle, yoke, keyboard or mouse. Esc cancels.';
+  const result = await post('/radio/ptt/bind');
+  binding = false;
+  $('bind').disabled = false;
+  if (!result.ok) toast(result.error);
+  else if (result.data.problem) toast(result.data.problem);
+  await showSpeech();
+});
+// Escape is for the binding then, not for the dialog.
+$('speech-dialog').addEventListener('cancel', event => { if (binding) event.preventDefault(); });
+$('test-mic').addEventListener('click', async () => {
+  $('test-mic').disabled = true;
+  $('test-result').textContent = 'Listening. Say a call.';
+  const result = await post('/radio/stt/test');
+  $('test-mic').disabled = false;
+  $('test-result').textContent = !result.ok ? result.error : result.data.problem ?? `Understood: ${result.data.text}`;
+});
+
 function showPanelSetting(open) {
   $('panel').hidden = !open;
   $('toggle-panel').setAttribute('aria-expanded', open);
@@ -347,6 +480,9 @@ stream.addEventListener('transcript', event => {
   JSON.parse(event.data).forEach(addEntry);
 });
 stream.addEventListener('entry', event => addEntry(JSON.parse(event.data)));
+stream.addEventListener('microphone', event => showMicrophone(JSON.parse(event.data)));
+stream.addEventListener('draft', event => showDraft(JSON.parse(event.data)));
+stream.addEventListener('hint', event => toast(JSON.parse(event.data)));
 stream.addEventListener('state', event => showState(JSON.parse(event.data)));
 stream.addEventListener('error', () => {
   $('sim').dataset.state = 'off';

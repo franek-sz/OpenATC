@@ -24,7 +24,10 @@ public sealed class VoiceOptions
     public string? VoicesPath { get; set; }
 
     /// <summary>The simulator needs the processor more than ATC does, so the automatic choice stays small.</summary>
-    public int ThreadsToUse => Threads > 0 ? Math.Min(Threads, Environment.ProcessorCount) : Math.Clamp(Environment.ProcessorCount / 4, 2, 4);
+    internal static int ThreadsFor(int threads) =>
+        threads > 0 ? Math.Min(threads, Environment.ProcessorCount) : Math.Clamp(Environment.ProcessorCount / 4, 2, 4);
+
+    public int ThreadsToUse => ThreadsFor(Threads);
 
     public string VoicesFolder => !string.IsNullOrWhiteSpace(VoicesPath) ? VoicesPath
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenATC", "voices");

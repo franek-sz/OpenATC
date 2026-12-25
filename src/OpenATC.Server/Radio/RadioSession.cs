@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using OpenATC.Server.Services;
 using OpenATC.Server.SimConnect;
+using OpenATC.Server.Speech;
 using OpenATC.Server.Tools;
 using OpenATC.Server.Voice;
 
@@ -39,14 +40,18 @@ public sealed class RadioSession(
     private long _lastId;
     private int _pending;
     private volatile bool _thinking;
+    private volatile bool _pilotTalking;
 
     /// <summary>Whether this service is the pilot's radio. If not, a chat client on /mcp is.</summary>
     public bool Active => options.Web;
 
     public bool Thinking => _thinking;
 
-    /// <summary>A call is being answered or is still on the air.</summary>
-    public bool Busy => Volatile.Read(ref _pending) > 0 || voice?.Speaking == true;
+    /// <summary>The pilot is holding the button, or the words are still being recognized. ATC does not start a call then.</summary>
+    public bool PilotTalking { get => _pilotTalking; set => _pilotTalking = value; }
+
+    /// <summary>A call is being made or answered, or is still on the air.</summary>
+    public bool Busy => _pilotTalking || Volatile.Read(ref _pending) > 0 || voice?.Speaking == true;
 
     public IAtcBrain? Brain => _brain.Value;
 
@@ -77,6 +82,19 @@ public sealed class RadioSession(
     }
 
     public void Notify(string text) => Add(RadioEntryKind.Notice, text, null, null);
+
+    /// <summary>Puts words in the call box for the pilot to check and send.</summary>
+    public void Draft(string text) => Show(new("draft", text));
+
+    /// <summary>Tells the pilot something for a moment, outside the transcript.</summary>
+    public void Hint(string text) => Show(new("hint", text));
+
+    public void ShowMicrophone(MicrophonePhase phase, float level) => Show(new("microphone", new { Phase = phase, Level = level }));
+
+    private void Show(RadioChange change)
+    {
+        lock (_lock) Publish(change);
+    }
 
     private void Queue(Turn turn)
     {
@@ -201,7 +219,7 @@ public sealed class RadioSession(
     {
         if (_thinking == thinking) return;
         _thinking = thinking;
-        lock (_lock) Publish(RadioChange.Status);
+        Show(RadioChange.Status);
     }
 
     private RadioEntry Add(RadioEntryKind kind, string text, ComRadio? radio, string? station)
@@ -211,7 +229,7 @@ public sealed class RadioSession(
             var entry = new RadioEntry(++_lastId, time.GetUtcNow(), kind, text, radio is null ? null : RadioFrequency.Format(radio.ActiveKhz), station);
             _transcript.Add(entry);
             if (_transcript.Count > TranscriptLimit) _transcript.RemoveAt(0);
-            Publish(new(entry));
+            Publish(new("entry", entry));
             return entry;
         }
     }
@@ -258,9 +276,10 @@ public sealed class RadioSession(
     }
 }
 
-/// <param name="Entry">A new line in the transcript, unless the change is one of the two below.</param>
-public sealed record RadioChange(RadioEntry? Entry)
+/// <param name="Event">What the page calls it.</param>
+/// <param name="Data">Null for the two below, whose data is looked up when it is sent.</param>
+public sealed record RadioChange(string Event, object? Data = null)
 {
-    public static readonly RadioChange Status = new((RadioEntry?)null);
-    public static readonly RadioChange Transcript = new((RadioEntry?)null);
+    public static readonly RadioChange Status = new("state");
+    public static readonly RadioChange Transcript = new("transcript");
 }

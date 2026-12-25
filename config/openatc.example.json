@@ -79,6 +79,51 @@
 
       // Polish and German accents over Poland, Germany, Austria and Switzerland. Off means British voices there.
       "RegionalAccents": true
+    },
+
+    // Talking to ATC in the Radio Web UI. Get a speech model with scripts/install-stt.ps1.
+    // "Mic & PTT" in the Radio Web UI changes these for you.
+    "Stt": {
+      "Enabled": true,
+
+      // Part of the microphone's name, e.g. "Headset". Empty records from the Windows default communication device.
+      "InputDevice": "",
+
+      // Keeps the microphone open between calls, so that a call includes the moment before the button is pressed.
+      // For microphones with a cable: Bluetooth headsets sound worse while their microphone is open.
+      "KeepMicWarm": false,
+
+      // The button to hold while talking. Bind it in the Radio Web UI, or name a key or mouse button here:
+      // { "Kind": "Key", "Key": "RightCtrl" }, or "CapsLock", "F13", "Mouse4", ...
+      "Ptt": { "Kind": "None" },
+
+      // Off puts your words in the call box, so you can check them before sending.
+      "AutoTransmit": true,
+
+      // A click in the headset when the microphone opens and closes.
+      "SidetoneClick": true,
+
+      // "Local" understands your speech on this computer. "Api" sends it to the service below instead.
+      "Provider": "Local",
+
+      // Any service with an OpenAI-compatible transcription API, for example
+      // OpenAI https://api.openai.com/v1 with gpt-4o-mini-transcribe, Groq https://api.groq.com/openai/v1 with whisper-large-v3-turbo,
+      // or a server on this computer, which needs no key. ApiKey and ApiKeyVariable work as under Brain.
+      "Api": { "BaseUrl": "https://api.openai.com/v1", "Model": "", "ApiKey": "", "ApiKeyVariable": "" },
+
+      // Part of the name of an installed model, e.g. "v3" or "turbo". Empty picks the best one.
+      "Model": "",
+
+      // How strongly Parakeet models expect the names and terms of your flight. 0 turns it off.
+      // Above 1 they start to hear words that nobody said.
+      "HotwordsScore": 1.0,
+
+      // Processor threads for understanding speech. 0 picks 2 to 4 by itself.
+      "Threads": 0,
+
+      // Shorter presses are ignored, and a longer call is cut off.
+      "MinimumDurationMs": 250,
+      "MaxDurationSeconds": 30
     }
   }
 }

@@ -1,5 +1,6 @@
 using OpenATC.Server.Radio;
 using OpenATC.Server.Services;
+using OpenATC.Server.Speech;
 using OpenATC.Server.Voice;
 
 namespace OpenATC.Server;
@@ -48,4 +49,5 @@ public sealed class OpenAtcOptions
     public bool ListensToOpenCode => !Web && !string.IsNullOrWhiteSpace(OpenCodeUrl);
 
     public VoiceOptions Voice { get; set; } = new();
+    public SttOptions Stt { get; set; } = new();
 }

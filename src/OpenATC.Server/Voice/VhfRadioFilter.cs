@@ -1,4 +1,5 @@
 using NAudio.Dsp;
+using NAudio.Wave;
 
 namespace OpenATC.Server.Voice;
 
@@ -8,6 +9,14 @@ public sealed record AudioClip(float[] Samples, int SampleRate)
     public TimeSpan Duration => TimeSpan.FromSeconds((double)Samples.Length / SampleRate);
 
     public static AudioClip Join(IReadOnlyList<AudioClip> parts) => new([.. parts.SelectMany(p => p.Samples)], parts[0].SampleRate);
+
+    /// <summary>The contents of a .wav file.</summary>
+    public byte[] ToWav()
+    {
+        var file = new MemoryStream();
+        WaveFileWriter.WriteWavFileToStream(file, new RawSourceWaveStream(new MemoryStream(WindowsAudioOutput.ToPcm(this)), new WaveFormat(SampleRate, 16, 1)));
+        return file.ToArray();
+    }
 }
 
 /// <summary>Makes a clean voice sound like an aircraft's AM radio.</summary>
@@ -59,6 +68,15 @@ public static class VhfRadioFilter
         var output = Noise(sampleRate * 600 / 1000, VoiceBand(sampleRate), random ?? Random.Shared);
         var fade = sampleRate * 30 / 1000;
         for (var i = 0; i < output.Length; i++) output[i] *= 0.2f * Math.Min(1, (output.Length - i) / (float)fade);
+        AddClick(output, sampleRate);
+        return new(Limit(output), sampleRate);
+    }
+
+    /// <summary>What the pilot hears when pressing and releasing the transmit button.</summary>
+    public static AudioClip Click(int sampleRate)
+    {
+        // Longer than the click itself, so that no sound device swallows it.
+        var output = new float[sampleRate * 60 / 1000];
         AddClick(output, sampleRate);
         return new(Limit(output), sampleRate);
     }

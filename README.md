@@ -20,6 +20,7 @@ Fly with the built-in **Radio Web UI** in your browser, answered by the AI you a
 - **SimBrief Flight Plans & Live Weather:** Fetches your latest SimBrief OFP (callsign, aircraft type, `Super`/`Heavy` wake category, origin/destination, SID/STAR, route, cruise FL, planned runways, and Top of Descent) and pulls real-world METARs from `aviationweather.gov` compared against live sim QNH.
 - **Auto-Switching ICAO & FAA Phraseology:** Switches phraseology, altimeter units (`hPa` vs `inHg`), transition altitudes, and `Heavy`/`Super` callsign rules automatically by airport region — all customizable in plain Markdown under `prompts/`.
 - **Radio Web UI:** A radio panel at `http://127.0.0.1:5210/` with your live COM radios, the active controller, a clean transcript, airport frequencies, your flight plan and nearby traffic. Light and dark themes, with a colour for each controller position. Works with an API key, Claude Code, Codex CLI, OpenCode or Antigravity CLI (`agy`).
+- **Push-to-Talk *(with the Radio Web UI)*:** Hold a button on your throttle, yoke or stick, a key or a mouse button, and speak to ATC while the simulator stays in front. Your speech is turned into text on your own computer (CPU only, **$0/month**, **0 MB GPU VRAM**), helped by the names in your flight plan; only the text goes to the AI. A transcription service can be used instead.
 - **Proactive ATC *(with the Radio Web UI or OpenCode)*:** Background event watcher detects holding short, airborne handoffs, step-climbs, Center boundaries, Top of Descent, Approach/Tower handoffs, runway vacate, traffic conflicts, and missed handoffs without polling the LLM.
 - **Free Local VHF Radio Voice (TTS):** Runs CPU-only **Piper** neural voices (`sherpa-onnx`, with Windows SAPI fallback) through an aviation speech normalizer and a VHF AM radio DSP chain (300 Hz–3 kHz bandpass, compression, subtle static floor, PTT click & squelch tail). Different voice per controller position and optional regional accents (US, GB, PL, DE) — **$0/month extra**, **0 MB GPU VRAM**.
 
@@ -106,6 +107,26 @@ Without this step, OpenATC falls back to built-in Windows voices. To install fre
 .\scripts\start-openatc.ps1 -TestVoice                # hear all 6 controllers + list audio devices
 .\scripts\start-openatc.ps1 -TestVoice -Airport KJFK  # preview US accent & FAA phrasing
 ```
+
+#### *(Optional)* Talk Instead of Typing
+Install the speech model once (460 MB download), then start the Radio Web UI:
+
+```powershell
+.\scripts\install-stt.ps1                       # Parakeet: fast and good with accents, about 0.8 GB of memory
+.\scripts\install-stt.ps1 -Model WhisperTurbo   # accurate too, but several seconds per call
+.\scripts\install-stt.ps1 -Model Whisper        # smaller and less accurate, about 0.5 GB of memory
+```
+
+Open **Mic & PTT** in the Radio Web UI, pick your microphone, press **Test microphone** and say a call, then press **Bind button or key** and press the button you want to hold while talking. The choices are saved to `config/openatc.json`. Without a bound button, hold **Hold to talk** in the browser.
+
+Turn off **Send as soon as you let go** to check the recognized words before they are sent.
+
+If you are often misunderstood:
+
+- **Turn on "Keep the microphone open"** if your first word gets lost. Many microphones take a moment to open; an open one also catches the quarter second before you press. Leave it off for Bluetooth headsets.
+- **Load your SimBrief plan.** Parakeet then expects the names of your airline, airports, stations and waypoints. It is never told to expect runways, squawks or other numbers, so a wrong readback is not heard as the right one.
+- **Try another model.** Install one with `-Model ParakeetV3` or `-Model WhisperTurbo` and choose it under **Mic & PTT**.
+- **Use a transcription service.** Set `Stt:Provider` to `Api` and fill in `Stt:Api` in `config/openatc.json`, for OpenAI, Groq or any service with an OpenAI-compatible `/audio/transcriptions`. Your recordings are then sent to that service.
 
 ### 2. *(Optional)* Configure SimBrief & Audio
 Copy `config/openatc.example.json` to `config/openatc.json` (gitignored):
@@ -264,6 +285,7 @@ Most of the wait is the model thinking and making rounds of tool calls. A routin
 - Enroute center frequencies in `data/enroute-centers.json` are approximate and matched by nearest center; edit the file for exact local sectors.
 - Taxiway names reflect your **loaded MSFS 2024 scenery** (which on some default airports can differ from the latest Navigraph charts). Broken scenery graphs fall back to *"via preferred route"*.
 - SIDs and STARs are assigned from your SimBrief plan; ATC does not enforce lateral waypoint tracking or give radar separation vectors around AI traffic (it issues advisories and runway conflict holds).
+- Push-to-talk works with buttons, not with the directions of a hat switch. Speech recognition understands English only, and can mishear fix and procedure names.
 - Accented Polish/German Piper voices can be harder to understand over the VHF filter than native GB/US voices (`RegionalAccents: false` switches them to GB; text is always in chat).
 
 ---
