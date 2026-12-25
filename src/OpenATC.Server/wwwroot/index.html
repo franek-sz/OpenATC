@@ -5,47 +5,73 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenATC Radio</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
 <link rel="stylesheet" href="radio.css">
 </head>
 <body>
 <header class="bar">
-  <div class="radios" id="radios" aria-label="Cockpit radios"></div>
-  <div class="contact">
-    <span class="contact-name" id="controller">No controller yet</span>
-    <span class="contact-hint" id="hint"></span>
-  </div>
-  <dl class="facts" id="facts"></dl>
+  <h1>OpenATC</h1>
   <div class="sim" id="sim" role="status"><span class="lamp"></span><span id="sim-text">Connecting</span></div>
+  <div class="tools" role="toolbar" aria-label="Flight and display">
+    <button type="button" id="simbrief">Load SimBrief</button>
+    <button type="button" id="new-flight">New flight</button>
+    <button type="button" id="toggle-panel" aria-expanded="true" aria-controls="panel">Hide airport &amp; traffic</button>
+    <button type="button" id="theme" class="icon" aria-label="Switch between light and dark theme" title="Switch between light and dark theme">
+      <svg class="sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M18.4 5.6l-1.1 1.1M6.7 17.3l-1.1 1.1"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.500 10.500z"/></svg>
+    </button>
+  </div>
 </header>
-
-<div class="tools" role="toolbar" aria-label="Flight and voice">
-  <button type="button" id="simbrief">Load SimBrief</button>
-  <button type="button" id="new-flight">New flight</button>
-  <span class="gap"></span>
-  <span class="voice" id="voice">
-    <button type="button" id="mute" aria-pressed="false">Mute</button>
-    <label>Volume <input type="range" id="volume" min="0" max="100" step="5"></label>
-    <button type="button" id="test-voice">Test voice</button>
-  </span>
-  <button type="button" id="toggle-panel" aria-expanded="true" aria-controls="panel">Hide airport &amp; traffic</button>
-</div>
 
 <p class="problem" id="problem" role="alert" hidden></p>
 
-<div class="body">
-  <main>
+<div class="board">
+  <section class="tile contact" id="contact" aria-label="Active controller">
+    <div class="contact-who">
+      <span class="contact-name" id="controller">No controller yet</span>
+      <span class="contact-frequency" id="expected"></span>
+    </div>
+    <div class="contact-foot">
+      <span class="contact-hint" id="hint"></span>
+      <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
+  </section>
+
+  <div class="radios" id="radios" role="group" aria-label="Cockpit radios"></div>
+
+  <div class="side">
+    <section class="tile flight" aria-label="Your flight">
+      <p class="callsign" id="callsign">No callsign yet</p>
+      <div id="progress" hidden>
+        <p class="phase" id="phase"></p>
+        <div class="track" id="track" aria-hidden="true"></div>
+      </div>
+      <dl class="facts" id="facts"></dl>
+    </section>
+    <section class="tile voice" id="voice" aria-label="Voice">
+      <label>Volume <input type="range" id="volume" min="0" max="100" step="5"></label>
+      <div class="voice-buttons">
+        <button type="button" id="mute" aria-pressed="false">Mute</button>
+        <button type="button" id="test-voice">Test voice</button>
+      </div>
+    </section>
+  </div>
+
+  <main class="tile talk">
     <ol class="log" id="log" aria-live="polite" aria-label="Radio transcript"></ol>
+    <p class="quiet">Tune a station in the cockpit, then type your first call below.</p>
     <div class="activity" id="activity" role="status"></div>
     <form class="ptt" id="ptt">
       <label class="ptt-radio" for="call" id="ptt-radio">COM1</label>
       <input id="call" type="text" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="Warsaw Delivery, LOT 123, stand 1, request IFR clearance to Frankfurt" autofocus>
-      <button type="submit" id="send">Transmit</button>
+      <button type="submit" id="send" class="primary">Transmit</button>
     </form>
   </main>
+
   <aside class="panel" id="panel" aria-label="Airport and traffic">
-    <section><h2 id="frequencies-title">Frequencies</h2><div id="frequencies"></div></section>
-    <section><h2>Flight plan</h2><div id="plan"></div></section>
-    <section><h2>Moving traffic</h2><div id="traffic"></div></section>
+    <section class="tile"><h2>Flight plan</h2><div id="plan"></div></section>
+    <section class="tile grows"><h2 id="frequencies-title">Frequencies</h2><div id="frequencies"></div></section>
+    <section class="tile grows"><h2>Moving traffic</h2><div id="traffic"></div></section>
   </aside>
 </div>
 

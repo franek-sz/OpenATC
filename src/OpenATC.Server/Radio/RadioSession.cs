@@ -13,7 +13,10 @@ public enum RadioEntryKind { Pilot, Atc, Static, Notice }
 
 /// <summary>One line of the radio transcript.</summary>
 /// <param name="Frequency">What the call was made on. Null for notices, which are not radio calls.</param>
-public sealed record RadioEntry(long Id, DateTimeOffset At, RadioEntryKind Kind, string Text, string? Frequency = null, string? Station = null);
+public sealed record RadioEntry(long Id, DateTimeOffset At, RadioEntryKind Kind, string Text, string? Frequency = null, string? Station = null)
+{
+    public ControllerRole? Role => Station is null ? null : ControllerStation.RoleOf(Station);
+}
 
 /// <summary>
 /// The radio behind the Web UI: takes the pilot's calls and the watcher's events one at a time, has the brain answer them,

@@ -27,6 +27,7 @@ public sealed class RadioReport(
             Radios = t is null ? null : new[] { Radio("COM1", t.Com1, gate), Radio("COM2", t.Com2, gate) },
             state.Callsign,
             Controller = state.Controller?.Name,
+            ControllerRole = state.Controller?.Role,
             ExpectedFrequency = state.Controller is { } c ? RadioFrequency.Format(c.Khz) : null,
             state.Phase,
             Airport = icao,

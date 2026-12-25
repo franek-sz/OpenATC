@@ -40,12 +40,27 @@ function toast(text) {
 
 // Transcript
 
+// The newest call stays in view, also when the window or the panel changes size, unless the pilot has scrolled back.
+let atEnd = true;
+let logSize = '';
+const measureLog = () => `${$('log').clientWidth}x${$('log').clientHeight}`;
+$('log').addEventListener('scroll', () => {
+  // A new size makes the browser scroll as well, which is not the pilot's doing.
+  if (measureLog() !== logSize) return;
+  const log = $('log');
+  atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+});
+new ResizeObserver(() => {
+  logSize = measureLog();
+  if (atEnd) $('log').scrollTop = $('log').scrollHeight;
+}).observe($('log'));
+
 function addEntry(entry) {
   if (seen.has(entry.id)) return;
   seen.add(entry.id);
   const log = $('log');
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   const item = make('li', null, entry.kind);
+  if (entry.role) item.dataset.role = entry.role;
   if (entry.kind !== 'Notice') {
     const meta = make('div', null, 'meta');
     const who = entry.kind === 'Pilot' ? 'You' : entry.kind === 'Atc' ? entry.station ?? 'ATC' : null;
@@ -67,24 +82,34 @@ const hints = {
   SIM_DISCONNECTED: 'No flight',
 };
 
+const noRadios = [{ name: 'COM1', active: '---.---' }, { name: 'COM2', active: '---.---' }];
+
 function showRadios() {
-  $('radios').replaceChildren(...(state.radios ?? []).map(radio => {
+  $('radios').replaceChildren(...(state.radios ?? noRadios).map(radio => {
     const box = make('div', null, radio.transmit ? 'radio selected' : 'radio');
-    box.dataset.status = radio.status;
+    box.dataset.status = radio.status ?? 'SIM_DISCONNECTED';
     const top = make('div', null, 'top');
     top.append(make('span', radio.name), make('span', 'TX', 'tx'));
-    box.append(top, make('div', radio.active, 'active'), make('div', radio.standby ?? '', 'standby'));
-    box.title = `${radio.name}: ${hints[radio.status]}`;
+    box.append(top, make('div', radio.active, 'active'), make('div', radio.standby ? `Standby ${radio.standby}` : '', 'standby'));
+    box.title = `${radio.name}: ${hints[box.dataset.status]}`;
     return box;
   }));
   const selected = state.radios?.find(r => r.transmit);
   $('ptt-radio').textContent = selected ? `${selected.name} ${selected.active}` : 'No radio';
 }
 
+const phases = ['PREFLIGHT', 'CLEARANCE', 'PUSH_START', 'TAXI_OUT', 'HOLD_SHORT', 'TAKEOFF', 'DEPARTURE',
+  'ENROUTE', 'DESCENT', 'APPROACH', 'FINAL', 'LANDED_TAXI_IN', 'PARKED'];
+$('track').append(...phases.map(() => make('i')));
+
 function showFacts() {
+  $('callsign').textContent = state.callsign ?? 'No callsign yet';
+  $('progress').hidden = !state.radios;
+  $('phase').textContent = state.phase.replaceAll('_', ' ').toLowerCase();
+  const now = phases.indexOf(state.phase);
+  [...$('track').children].forEach((step, i) => { step.className = i < now ? 'done' : i === now ? 'now' : ''; });
+
   const facts = [
-    ['Callsign', state.callsign],
-    ['Phase', state.radios && state.phase.replaceAll('_', ' ').toLowerCase()],
     ['Airport', state.airport && [state.airport, state.stand && `stand ${state.stand}`].filter(Boolean).join(', ')],
     ['Runway', state.runway],
     ['Cleared', state.clearedAltitudeFt && `${state.clearedAltitudeFt.toLocaleString('en')} ft`],
@@ -119,6 +144,43 @@ function row(cells, className, tag = 'td') {
 
 const stationTypes = { Delivery: 'CLR', Ground: 'GND', Tower: 'TWR', Departure: 'DEP', Approach: 'APPR' };
 
+function roleChip(role) {
+  const chip = make('span', role, 'chip');
+  chip.dataset.role = role;
+  return chip;
+}
+
+/** Where to look for the traffic: an arrow pointing to its clock position, and the same in words. */
+function positionCell(traffic) {
+  const svg = 'http://www.w3.org/2000/svg';
+  const arrow = document.createElementNS(svg, 'svg');
+  arrow.setAttribute('viewBox', '0 0 14 14');
+  arrow.setAttribute('class', 'bearing');
+  arrow.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg, 'path');
+  path.setAttribute('d', 'M7 1l4.500 11L7 9.500 2.500 12z');
+  path.setAttribute('fill', 'currentColor');
+  arrow.append(path);
+  arrow.style.rotate = `${traffic.clock * 30}deg`;
+  const cell = make('div', null, 'position');
+  cell.append(arrow, `${traffic.clock} o'clock, ${traffic.distanceNm} NM`);
+  return cell;
+}
+
+function planTiles(plan) {
+  const trip = make('div', null, 'trip');
+  trip.append(make('b', plan.origin), make('i'), make('b', plan.destination),
+    make('span', plan.originRunway && `Runway ${plan.originRunway}`),
+    make('span', plan.destinationRunway && `Runway ${plan.destinationRunway}`));
+  const legs = make('div', null, 'legs');
+  legs.append(...[
+    plan.cruiseAltitudeFt && `Cruise FL${Math.round(plan.cruiseAltitudeFt / 100)}`,
+    plan.sid && `SID ${plan.sid}`, plan.star && `STAR ${plan.star}`,
+    plan.topOfDescentNm !== undefined && `Top of descent in ${plan.topOfDescentNm} NM`,
+  ].filter(Boolean).map(leg => make('span', leg)));
+  return plan.route ? [trip, legs, make('p', plan.route, 'route')] : [trip, legs];
+}
+
 function frequencyCell(entry) {
   if (state.sim.mode !== 'Mock') return entry.frequency;
   // The mock has no cockpit to turn the knob in.
@@ -142,23 +204,15 @@ function showIfChanged(id, data, build) {
 function showPanel() {
   $('frequencies-title').textContent = state.airport ? `${state.airport} frequencies` : 'Frequencies';
   showIfChanged('frequencies', [state.frequencies, state.expectedFrequency, state.sim.mode], () => state.frequencies?.length
-    ? [table(state.frequencies.map(f => row([[f.role], [f.name], [frequencyCell(f), 'number']], f.frequency === state.expectedFrequency ? 'expected' : '')))]
+    ? [table(state.frequencies.map(f => row([[roleChip(f.role)], [f.name], [frequencyCell(f), 'number']], f.frequency === state.expectedFrequency ? 'expected' : '')))]
     : [make('p', 'Shown once the airport has been read from the simulator.', 'none')]);
 
   const plan = state.plan;
-  showIfChanged('plan', plan, () => plan ? [
-    make('p', `${plan.origin}${plan.originRunway ? ` runway ${plan.originRunway}` : ''} to ${plan.destination}${plan.destinationRunway ? ` runway ${plan.destinationRunway}` : ''}`),
-    ...[
-      plan.cruiseAltitudeFt && `Cruise FL${Math.round(plan.cruiseAltitudeFt / 100)}`,
-      plan.sid && `SID ${plan.sid}`, plan.star && `STAR ${plan.star}`,
-      plan.topOfDescentNm !== undefined && `Top of descent in ${plan.topOfDescentNm} NM`,
-      plan.route,
-    ].filter(Boolean).map(line => make('p', line)),
-  ] : [make('p', 'Not loaded. ATC goes by what you say.', 'none')]);
+  showIfChanged('plan', plan, () => plan ? planTiles(plan) : [make('p', 'Not loaded. ATC goes by what you say.', 'none')]);
 
   showIfChanged('traffic', state.traffic, () => state.traffic?.length ? [table([
     row([['Aircraft'], ['Position'], ['Altitude']], '', 'th'),
-    ...state.traffic.map(t => row([[t.label], [`${t.clock} o'clock, ${t.distanceNm} NM`], [t.onGround ? 'ground' : `${t.altitudeFt.toLocaleString('en')} ft`]])),
+    ...state.traffic.map(t => row([[t.label], [positionCell(t)], [t.onGround ? 'ground' : `${t.altitudeFt.toLocaleString('en')} ft`]])),
   ])] : [make('p', 'None within 40 NM.', 'none')]);
 }
 
@@ -168,7 +222,12 @@ function showState(next) {
   showFacts();
   showPanel();
 
-  $('controller').textContent = state.controller ? `${state.controller} ${state.expectedFrequency}` : 'No controller yet';
+  // Before first contact the page wears the colour of the station the pilot is tuned to.
+  const tuned = state.radios?.find(r => r.transmit)?.active;
+  document.body.dataset.role = state.controllerRole ?? state.frequencies?.find(f => f.frequency === tuned)?.role ?? '';
+  $('controller').textContent = state.controller ?? 'No controller yet';
+  $('expected').textContent = state.expectedFrequency ?? '';
+  $('contact').dataset.activity = state.speaking ? 'speaking' : state.thinking ? 'thinking' : '';
   $('hint').textContent = state.controller ? hints[state.gate] : state.gate === 'OK' ? 'Call the station you are tuned to' : hints[state.gate];
   $('hint').dataset.status = state.gate;
 
@@ -259,6 +318,8 @@ $('test-voice').addEventListener('click', async () => {
   const result = await post('/radio/voice/test');
   if (!result.ok) toast(result.error);
 });
+
+$('theme').addEventListener('click', toggleTheme);
 
 function showPanelSetting(open) {
   $('panel').hidden = !open;
