@@ -232,7 +232,7 @@ OpenATC/
 - Unit-test graph pathfinding, fallback detection, and A380/A350/A320 gate filtering in `OpenATC.Tests`.
 - **Done when:** Ground issues real in-sim taxiway clearances (falling back gracefully on broken scenery) and assigns only empty gates large enough for the A380/A350/A320.
 
-### Phase 5 — Proactive Event Watcher & Full-Flight Handoffs *(Done — Ready for Live OpenCode Flight Test)*
+### Phase 5 — Proactive Event Watcher & Full-Flight Handoffs *(Done & Live-Verified)*
 - Implement background **Proactive Event Watcher** connected to `opencode serve` HTTP API (`POST /api/session/{id}/synthetic`).
 - Add bundled `data/enroute-centers.json` for realistic cruise Center callsigns/frequencies.
 - Implement debounced triggers for hold-short, airborne Departure handoff, step-climb, TOD descent, Approach/Tower handoffs, runway vacate, missed-handoff reminder, and FSLTL traffic alerts.
@@ -272,7 +272,7 @@ Cut typical ATC response latency from 10–45 s (5–6 sequential MCP turns) dow
 - **4. Parallel Tool-Calling Prompt Hygiene:**
   - Updated `prompts/AGENTS.md` and `README.md` with parallel tool-calling guidance and low-latency reasoning settings.
 
-### Phase 9 — Built-In Radio Web UI & Universal Proactive ATC *(Implemented — Awaiting Live Test)*
+### Phase 9 — Built-In Radio Web UI & Universal Proactive ATC *(Done & Live-Verified)*
 Bring full proactive ATC (with **100% hidden `[ATC_EVENT]` triggers**), automatic VHF voice, and low-latency replies outside OpenCode via a dedicated Radio Web UI served directly by `OpenATC.Server` at `http://127.0.0.1:5210/` — while keeping `/mcp` working unchanged for external harnesses.
 
 - **1. Pluggable AI Brain Layer (`IAtcBrain`):**
